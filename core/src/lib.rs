@@ -11,6 +11,8 @@
 pub mod admin;
 pub mod component;
 pub mod config;
+pub mod continuity;
+pub mod continuity_admin;
 pub mod dependency;
 pub mod error;
 pub mod error_handler;

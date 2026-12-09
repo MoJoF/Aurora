@@ -117,6 +117,22 @@ impl Database {
         })
     }
 
+    /// Начинает транзакцию с согласованным снимком (`REPEATABLE READ`): все запросы видят одно состояние базы.
+    /// Нужна, когда несколько запросов читают связанные данные — историю, её вершину и таблицы состояния — и
+    /// проверяют их согласованность (`CONTINUITY_V1.md` §5): иначе одновременная запись выглядит как нарушение
+    /// целостности. Одновременное изменение тех же строк завершает транзакцию ошибкой
+    /// [`StorageError::Concurrency`] (временная, можно повторить).
+    ///
+    /// # Errors
+    /// [`StorageError`] — соединение недоступно.
+    pub async fn begin_consistent(&self) -> Result<Transaction, StorageError> {
+        let mut inner = self.pool.begin().await?;
+        sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            .execute(&mut *inner)
+            .await?;
+        Ok(Transaction { inner })
+    }
+
     /// Проверяет, что база отвечает.
     ///
     /// # Errors

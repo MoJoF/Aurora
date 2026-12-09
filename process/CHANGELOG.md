@@ -2,6 +2,16 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
+## 2026-12-09 — PHASE-08 (ветка `phase-08/continuity`, PR ждёт слияния)
+
+- **IDENTITY** — спецификация `CONTINUITY_V1.md`; технические решения — ADR-0021.
+- **STORAGE** — `Database::begin_consistent` (`REPEATABLE READ`); все операции идентичности, личности и памяти
+  читают согласованный снимок. Исправлена ложная тревога целостности при одновременной записи.
+- **CORE** — снимок и сравнение преемственности, команды `aurora continuity snapshot/compare` (без ключа Авроры).
+- **INFRASTRUCTURE** — служба `continuity-admin`; процедура восстановления на новом сервере.
+- **TESTING** — 313 тестов на Linux, 292 на Windows; `continuity-e2e.sh` в CI (перезапуск, SIGKILL, потеря сервера базы); тест одновременной записи и
+  проверки; 4 мутации обнаруживаются тестами.
+
 ## 2026-12-09 — исправление сквозных проверок (ветка `fix/e2e-sigpipe`)
 
 - **TESTING** — `storage-e2e.sh`, `guardian-e2e.sh`: поиск в выводе команд читает вход целиком (`contains`)

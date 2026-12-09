@@ -111,7 +111,7 @@ pub(crate) fn storage_failure(error: &StorageError) -> CliError {
         StorageError::Schema(_) | StorageError::Permission(_) => CliError::Config(format!(
             "{error} (схему обновляет владелец командой `aurora-backup migrate`)"
         )),
-        StorageError::Conflict(_) => CliError::Refused(format!(
+        StorageError::Conflict(_) | StorageError::Concurrency(_) => CliError::Refused(format!(
             "{error}: идентичность изменена одновременно, повторите команду"
         )),
         _ => CliError::Other(error.to_string()),

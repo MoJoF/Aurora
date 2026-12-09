@@ -96,9 +96,9 @@ fn personality_failure(error: PersonalityError) -> CliError {
     match error {
         PersonalityError::Storage(e) | PersonalityError::Identity(IdentityError::Storage(e)) => {
             match e {
-                StorageError::Conflict(_) => CliError::Refused(format!(
-                    "{e}: личность изменена одновременно, повторите команду"
-                )),
+                StorageError::Conflict(_) | StorageError::Concurrency(_) => CliError::Refused(
+                    format!("{e}: личность изменена одновременно, повторите команду"),
+                ),
                 other => storage_failure(&other),
             }
         }

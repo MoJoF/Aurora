@@ -6,8 +6,9 @@
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
 //!
-//! `aurora identity …`, `aurora personality …` и `aurora memory …` — команды владельца для идентичности
-//! (`identity_admin`), личности (`personality_admin`) и памяти (`memory_admin`), а не запуск ядра.
+//! `aurora identity …`, `aurora personality …`, `aurora memory …` и `aurora continuity …` — команды владельца
+//! для идентичности (`identity_admin`), личности (`personality_admin`), памяти (`memory_admin`) и
+//! преемственности (`continuity_admin`), а не запуск ядра.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,6 +17,7 @@ use aurora_core::admin::{self, AdminService};
 use aurora_core::config::{
     self, ConfigError, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT,
 };
+use aurora_core::continuity_admin;
 use aurora_core::identity::{self, IdentityComponent};
 use aurora_core::identity_admin;
 use aurora_core::memory::{self, MemoryComponent};
@@ -38,6 +40,7 @@ fn main() -> ExitCode {
         Some("identity") => return identity_command(&args[1..]),
         Some("personality") => return personality_command(&args[1..]),
         Some("memory") => return memory_command(&args[1..]),
+        Some("continuity") => return continuity_command(&args[1..]),
         _ => {}
     }
     match run() {
@@ -115,6 +118,31 @@ fn memory_command(args: &[String]) -> ExitCode {
     let result = memory_admin::parse(args)
         .and_then(|command| block_on(|env| Box::pin(memory_admin::execute(command, env))));
     print_result("aurora memory", result)
+}
+
+/// Команды владельца `aurora continuity …` (`CONTINUITY_V1.md` §6). Нарушенная преемственность — результат
+/// сравнения в stdout и код 1.
+fn continuity_command(args: &[String]) -> ExitCode {
+    let runtime = || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| identity_admin::CliError::Other(e.to_string()))
+    };
+    let env = |name: &str| std::env::var(name).ok();
+    let result = continuity_admin::parse(args)
+        .and_then(|command| runtime()?.block_on(continuity_admin::execute(command, &env)));
+    match result {
+        Ok(continuity_admin::Outcome::Done(output)) => {
+            print_result("aurora continuity", Ok(output))
+        }
+        Ok(continuity_admin::Outcome::Broken(output)) => {
+            let _ = print_result("aurora continuity", Ok(output));
+            eprintln!("aurora continuity: преемственность нарушена");
+            ExitCode::from(1)
+        }
+        Err(e) => print_result("aurora continuity", Err(e)),
+    }
 }
 
 type CliResult = Result<serde_json::Value, identity_admin::CliError>;

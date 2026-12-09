@@ -38,7 +38,7 @@ pub enum IdentityError {
 /// # Errors
 /// [`IdentityError::Integrity`] — нарушение целостности; ошибки базы.
 pub async fn load(db: &Database) -> Result<Option<VerifiedIdentity>, IdentityError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let verified = load_in(&mut tx).await?;
     tx.rollback().await?;
     Ok(verified)
@@ -69,7 +69,7 @@ pub async fn create(
     key: &IdentitySigningKey,
     reason: Option<Reason>,
 ) -> Result<VerifiedIdentity, IdentityError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     if let Some(existing) = tx.identity().load().await? {
         return Err(IdentityError::AlreadyExists(existing.aurora_id));
     }
@@ -134,7 +134,7 @@ pub async fn rotate_key(
     new_key: &IdentitySigningKey,
     reason: Option<Reason>,
 ) -> Result<VerifiedIdentity, IdentityError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let identity = load_in(&mut tx).await?.ok_or(IdentityError::NotCreated)?;
     identity.check_key(current)?;
     let new_public = new_key.public_key();

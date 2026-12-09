@@ -53,7 +53,7 @@ pub struct Loaded {
 /// [`PersonalityError::Identity`] — идентичности нет или она не проходит проверку;
 /// [`PersonalityError::Integrity`] — нарушение целостности личности; ошибки базы.
 pub async fn load(db: &Database) -> Result<Loaded, PersonalityError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let loaded = load_in(&mut tx).await?;
     tx.rollback().await?;
     Ok(loaded)
@@ -95,7 +95,7 @@ pub async fn create(
     profile: InitialProfile,
     reason: Option<Reason>,
 ) -> Result<VerifiedPersonality, PersonalityError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let loaded = load_in(&mut tx).await?;
     if loaded.personality.is_some() {
         return Err(PersonalityError::AlreadyExists);
@@ -159,7 +159,7 @@ pub async fn change(
     change: Change,
     reason: Reason,
 ) -> Result<VerifiedPersonality, PersonalityError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let loaded = load_in(&mut tx).await?;
     let identity = loaded.identity;
     let current = loaded.personality.ok_or(PersonalityError::NotCreated)?;
