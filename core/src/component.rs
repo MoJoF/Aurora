@@ -8,6 +8,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use crate::error::ComponentError;
+use crate::event::{EventBus, EventFilter, EventPublisher, Subscription};
 use crate::manifest::ComponentManifest;
 
 /// Упакованный future: делает трейт [`Component`] пригодным для `dyn` без макросов.
@@ -48,6 +49,15 @@ impl ComponentId {
             return Err(invalid("допустимы только a-z, 0-9, '-' и '.'"));
         }
         Ok(Self(value))
+    }
+
+    /// Зарезервированный идентификатор, заданный самим ядром.
+    pub(crate) fn reserved(value: &'static str) -> Self {
+        debug_assert!(
+            Self::new(value).is_ok(),
+            "некорректный зарезервированный id"
+        );
+        Self(value.to_owned())
     }
 
     /// Строковое представление.
@@ -103,6 +113,38 @@ impl ComponentState {
     }
 }
 
+/// Права, которые ядро выдаёт компоненту при инициализации.
+///
+/// Компонент получает только то, что здесь есть: публикацию событий от своего
+/// имени и подписку на события (`CORE_ARCHITECTURE.md` §7.3). Права проверки
+/// полномочий и доступ к хранилищам добавятся в PHASE-03/04.
+#[derive(Debug, Clone)]
+pub struct ComponentContext {
+    publisher: EventPublisher,
+    bus: EventBus,
+}
+
+impl ComponentContext {
+    pub(crate) fn new(publisher: EventPublisher, bus: EventBus) -> Self {
+        Self { publisher, bus }
+    }
+
+    /// Идентификатор компонента, которому выдан контекст.
+    pub fn component_id(&self) -> &ComponentId {
+        self.publisher.source()
+    }
+
+    /// Публикатор событий от имени компонента; можно клонировать в задачи.
+    pub fn publisher(&self) -> &EventPublisher {
+        &self.publisher
+    }
+
+    /// Подписка на события.
+    pub fn subscribe(&self, filter: EventFilter) -> Subscription {
+        self.bus.subscribe(self.component_id().clone(), filter)
+    }
+}
+
 /// Компонент Авроры, управляемый ядром.
 ///
 /// Порядок вызовов: `initialize` → `start` → … → `stop`. Ядро гарантирует, что
@@ -114,8 +156,12 @@ pub trait Component: Send {
     /// Ядро копирует манифест при регистрации; последующие изменения не учитываются.
     fn manifest(&self) -> &ComponentManifest;
 
-    /// Подготовка ресурсов без начала деятельности.
-    fn initialize(&mut self) -> BoxFuture<'_, Result<(), ComponentError>>;
+    /// Подготовка ресурсов без начала деятельности. `context` — права, выданные
+    /// ядром на время работы; компонент хранит его, если они нужны.
+    fn initialize(
+        &mut self,
+        context: ComponentContext,
+    ) -> BoxFuture<'_, Result<(), ComponentError>>;
 
     /// Начало работы.
     fn start(&mut self) -> BoxFuture<'_, Result<(), ComponentError>>;

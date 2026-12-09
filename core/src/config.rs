@@ -28,6 +28,8 @@ pub const DEFAULT_CONFIG_DIR: &str = "configs";
 const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
 /// Допустимый диапазон тайм-аута штатной остановки, секунды.
 const SHUTDOWN_TIMEOUT_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=300;
+/// Допустимая ёмкость очереди Event Bus.
+const EVENT_BUS_CAPACITY_RANGE: std::ops::RangeInclusive<usize> = 16..=65_536;
 
 /// Окружение выполнения.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -136,6 +138,15 @@ impl ShutdownConfig {
     }
 }
 
+/// Параметры шины событий.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventBusConfig {
+    /// Сколько последних событий хранится для подписчиков. Отставший подписчик
+    /// теряет более старые события и получает об этом явное уведомление.
+    pub capacity: usize,
+}
+
 /// Конфигурация ядра.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -144,6 +155,7 @@ pub struct CoreConfig {
     pub environment: Environment,
     pub logging: LoggingConfig,
     pub shutdown: ShutdownConfig,
+    pub event_bus: EventBusConfig,
 }
 
 /// Ошибка конфигурации.
@@ -240,6 +252,17 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
             ),
         });
     }
+    let capacity = config.event_bus.capacity;
+    if !EVENT_BUS_CAPACITY_RANGE.contains(&capacity) {
+        return Err(ConfigError::Invalid {
+            field: "event_bus.capacity",
+            reason: format!(
+                "значение {capacity} вне диапазона {}..={}",
+                EVENT_BUS_CAPACITY_RANGE.start(),
+                EVENT_BUS_CAPACITY_RANGE.end()
+            ),
+        });
+    }
     Ok(())
 }
 
@@ -256,6 +279,9 @@ format = "pretty"
 
 [shutdown]
 component_timeout_secs = 10
+
+[event_bus]
+capacity = 1024
 "#;
 
     fn path() -> PathBuf {
@@ -322,7 +348,14 @@ component_timeout_secs = 10
     #[test]
     fn shutdown_timeout_bounds_are_enforced() {
         for bad in ["0", "301"] {
-            let text = VALID.replace("= 10", &format!("= {bad}"));
+            let text = VALID.replace(
+                "= 10
+",
+                &format!(
+                    "= {bad}
+"
+                ),
+            );
             assert!(matches!(
                 parse(&text, &path(), Environment::Development),
                 Err(ConfigError::Invalid {
@@ -332,7 +365,32 @@ component_timeout_secs = 10
             ));
         }
         for good in ["1", "300"] {
-            let text = VALID.replace("= 10", &format!("= {good}"));
+            let text = VALID.replace(
+                "= 10
+",
+                &format!(
+                    "= {good}
+"
+                ),
+            );
+            assert!(parse(&text, &path(), Environment::Development).is_ok());
+        }
+    }
+
+    #[test]
+    fn event_bus_capacity_bounds_are_enforced() {
+        for bad in ["0", "15", "65537"] {
+            let text = VALID.replace("= 1024", &format!("= {bad}"));
+            assert!(matches!(
+                parse(&text, &path(), Environment::Development),
+                Err(ConfigError::Invalid {
+                    field: "event_bus.capacity",
+                    ..
+                })
+            ));
+        }
+        for good in ["16", "65536"] {
+            let text = VALID.replace("= 1024", &format!("= {good}"));
             assert!(parse(&text, &path(), Environment::Development).is_ok());
         }
     }

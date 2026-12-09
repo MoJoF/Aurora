@@ -8,3 +8,7 @@ format = "pretty"
 [shutdown]
 # Тайм-аут initialize/start/stop одного компонента, секунды (1..=300).
 component_timeout_secs = 10
+
+[event_bus]
+# Ёмкость очереди событий (16..=65536). Отставший подписчик теряет старые события и получает уведомление.
+capacity = 1024

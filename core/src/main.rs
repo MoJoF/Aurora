@@ -47,7 +47,10 @@ fn run() -> Result<(), CoreError> {
         .map_err(CoreError::Runtime)?;
 
     let result = runtime.block_on(async {
-        let mut launcher = Launcher::new(config.shutdown.component_timeout());
+        let mut launcher = Launcher::new(
+            config.shutdown.component_timeout(),
+            config.event_bus.capacity,
+        );
         // Компоненты подсистем добавляются здесь по мере их реализации (PHASE-02+).
         launcher.run(shutdown_signal()).await
     });

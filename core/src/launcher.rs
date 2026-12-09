@@ -1,42 +1,50 @@
-//! Начальный механизм запуска и штатной остановки (PHASE-01).
+//! Запуск и штатная остановка компонентов; реестр зарегистрированных компонентов.
 //!
 //! Запускает компоненты в порядке зависимостей (без них — в порядке добавления)
-//! и останавливает в обратном порядке,
-//! ограничивая каждую операцию тайм-аутом (`CORE_ARCHITECTURE.md` §21.1,
-//! `CODING_STANDARDS.md` §8.5). При сбое запуска уже подготовленные компоненты
-//! останавливаются, система переходит в `Failed` и не возобновляет работу сама.
+//! и останавливает в обратном порядке, ограничивая каждую операцию тайм-аутом
+//! (`CORE_ARCHITECTURE.md` §21.1, `CODING_STANDARDS.md` §8.5). При сбое запуска уже
+//! подготовленные компоненты останавливаются, система переходит в `Failed` и не
+//! возобновляет работу сама. Зависимости проверяются до первого вызова компонента.
 //!
-//! Зависимости проверяются до первого вызова компонента (`dependency.rs`).
+//! Реестр: копия манифеста и состояние каждого компонента. Каждый компонент при
+//! инициализации получает [`ComponentContext`] с публикатором, привязанным к его id.
+//! Изменения жизненного цикла публикуются как события (`event::types`); запуск и
+//! остановка имеют свои идентификаторы корреляции — в событиях и в журнале.
 //!
-//! Launcher также хранит реестр: копию манифеста и состояние каждого компонента.
-//!
-//! Ещё не реализовано: Health Monitor,
-//! Error Handler с политиками повторов (PHASE-02); аварийная остановка — отдельный
-//! процесс `aurora-guardian` (ADR-0005, PHASE-03).
+//! Ещё не реализовано: Health Monitor, Error Handler с политиками повторов,
+//! управление отдельными компонентами во время работы (PHASE-02); аварийная
+//! остановка — отдельный процесс `aurora-guardian` (ADR-0005, PHASE-03).
 
 use std::future::Future;
 use std::time::Duration;
 
-use tracing::{debug, error, info, warn};
+use serde_json::json;
+use tracing::{Instrument, debug, error, info, info_span, warn};
 
-use crate::component::{BoxFuture, Component, ComponentId, ComponentState};
+use crate::component::{BoxFuture, Component, ComponentContext, ComponentId, ComponentState};
 use crate::dependency::{Node, start_order};
 use crate::error::{ComponentError, CoreError};
+use crate::event::{
+    CorrelationId, EventBus, EventFilter, EventPublisher, EventType, NewEvent, Severity,
+    Subscription, types,
+};
 use crate::lifecycle::SystemState;
 use crate::manifest::ComponentManifest;
 
+/// Идентификатор, от имени которого ядро публикует события. Зарезервирован.
+pub const CORE_SOURCE_ID: &str = "core";
+
 /// Операция над компонентом.
-#[derive(Debug, Clone, Copy)]
 enum Operation {
-    Initialize,
+    Initialize(ComponentContext),
     Start,
     Stop,
 }
 
 impl Operation {
-    const fn name(self) -> &'static str {
+    const fn name(&self) -> &'static str {
         match self {
-            Self::Initialize => "initialize",
+            Self::Initialize(_) => "initialize",
             Self::Start => "start",
             Self::Stop => "stop",
         }
@@ -79,8 +87,9 @@ impl Managed {
 
     async fn invoke(&mut self, operation: Operation, timeout: Duration) -> Result<(), CoreError> {
         let component = self.id().clone();
+        let name = operation.name();
         let future: BoxFuture<'_, Result<(), ComponentError>> = match operation {
-            Operation::Initialize => self.component.initialize(),
+            Operation::Initialize(context) => self.component.initialize(context),
             Operation::Start => self.component.start(),
             Operation::Stop => self.component.stop(),
         };
@@ -88,16 +97,37 @@ impl Managed {
             Ok(Ok(())) => Ok(()),
             Ok(Err(source)) => Err(CoreError::Component {
                 component,
-                operation: operation.name(),
+                operation: name,
                 source,
             }),
             // Future прерван: состояние компонента неизвестно, далее он считается Failed.
             Err(_elapsed) => Err(CoreError::Timeout {
                 component,
-                operation: operation.name(),
+                operation: name,
                 timeout,
             }),
         }
+    }
+}
+
+/// Публикует событие ядра. Сбой публикации не прерывает управление жизненным
+/// циклом, но записывается в журнал.
+fn emit(
+    publisher: &EventPublisher,
+    event_type: &'static str,
+    correlation_id: CorrelationId,
+    severity: Severity,
+    payload: serde_json::Value,
+) {
+    let result = EventType::new(event_type).and_then(|t| {
+        publisher.publish(
+            NewEvent::new(t, correlation_id)
+                .with_severity(severity)
+                .with_payload(payload),
+        )
+    });
+    if let Err(e) = result {
+        warn!(event_type, error = %e, "событие ядра не опубликовано");
     }
 }
 
@@ -106,19 +136,27 @@ pub struct Launcher {
     state: SystemState,
     components: Vec<Managed>,
     operation_timeout: Duration,
+    bus: EventBus,
+    publisher: EventPublisher,
 }
 
 impl Launcher {
-    /// `operation_timeout` ограничивает каждую операцию `initialize`/`start`/`stop`.
-    pub fn new(operation_timeout: Duration) -> Self {
+    /// `operation_timeout` ограничивает каждую операцию `initialize`/`start`/`stop`;
+    /// `event_bus_capacity` — ёмкость очереди шины событий.
+    pub fn new(operation_timeout: Duration, event_bus_capacity: usize) -> Self {
+        let bus = EventBus::new(event_bus_capacity);
+        let publisher = bus.publisher(ComponentId::reserved(CORE_SOURCE_ID));
         Self {
             state: SystemState::Uninitialized,
             components: Vec::new(),
             operation_timeout,
+            bus,
+            publisher,
         }
     }
 
-    /// Добавляет компонент. Допустимо только до запуска; идентификаторы уникальны.
+    /// Добавляет компонент. Допустимо только до запуска; идентификаторы уникальны,
+    /// идентификатор ядра (`core`) занимать нельзя.
     pub fn add(&mut self, component: Box<dyn Component>) -> Result<(), CoreError> {
         if self.state != SystemState::Uninitialized {
             return Err(CoreError::InvalidSystemTransition {
@@ -127,14 +165,33 @@ impl Launcher {
             });
         }
         let manifest = component.manifest().clone();
+        if manifest.id().as_str() == CORE_SOURCE_ID {
+            return Err(CoreError::ReservedComponentId(manifest.id().clone()));
+        }
         if self.components.iter().any(|m| m.id() == manifest.id()) {
             return Err(CoreError::DuplicateComponent(manifest.id().clone()));
         }
+        let dependencies: Vec<&str> = manifest
+            .dependencies()
+            .iter()
+            .map(ComponentId::as_str)
+            .collect();
         info!(
             component = %manifest.id(),
             version = %manifest.version(),
-            dependencies = ?manifest.dependencies().iter().map(ComponentId::as_str).collect::<Vec<_>>(),
+            ?dependencies,
             "компонент зарегистрирован"
+        );
+        emit(
+            &self.publisher,
+            types::MODULE_REGISTERED,
+            CorrelationId::new(),
+            Severity::Info,
+            json!({
+                "component": manifest.id().as_str(),
+                "version": manifest.version().to_string(),
+                "dependencies": dependencies,
+            }),
         );
         self.components.push(Managed {
             component,
@@ -142,6 +199,12 @@ impl Launcher {
             state: ComponentState::Registered,
         });
         Ok(())
+    }
+
+    /// Подписка на события шины — для наблюдателей вне компонентов
+    /// (журналы, административные инструменты, тесты).
+    pub fn subscribe(&self, subscriber: ComponentId, filter: EventFilter) -> Subscription {
+        self.bus.subscribe(subscriber, filter)
     }
 
     /// Текущее состояние системы.
@@ -175,46 +238,95 @@ impl Launcher {
     {
         self.set_state(SystemState::Initializing)?;
 
+        let startup = CorrelationId::new();
+        self.startup(startup)
+            .instrument(info_span!("startup", correlation_id = %startup))
+            .await?;
+
+        shutdown.await;
+
+        let stop = CorrelationId::new();
+        self.shutdown(stop)
+            .instrument(info_span!("shutdown", correlation_id = %stop))
+            .await
+    }
+
+    async fn startup(&mut self, correlation_id: CorrelationId) -> Result<(), CoreError> {
         // Зависимости проверяются до вызова любого компонента (§5.2, шаг 7).
         if let Err(e) = self.order_by_dependencies() {
             error!(error = %e, error_code = e.category().code(), "состав системы некорректен");
-            self.set_state(SystemState::Failed)?;
+            self.fail(correlation_id, &e)?;
             return Err(e);
         }
 
-        if let Err(start_error) = self.start_all().await {
+        if let Err(start_error) = self.start_all(correlation_id).await {
             error!(
                 error = %start_error,
                 error_code = start_error.category().code(),
                 "запуск не удался, останавливаю подготовленные компоненты"
             );
             self.set_state(SystemState::ShuttingDown)?;
-            if let Err(stop_error) = self.stop_all().await {
+            if let Err(stop_error) = self.stop_all(correlation_id).await {
                 error!(error = %stop_error, "остановка после неудачного запуска не завершена");
             }
-            self.set_state(SystemState::Failed)?;
+            self.fail(correlation_id, &start_error)?;
             return Err(start_error);
         }
 
         self.set_state(SystemState::Ready)?;
         self.set_state(SystemState::Running)?;
         info!(components = self.components.len(), "система работает");
+        emit(
+            &self.publisher,
+            types::SYSTEM_STARTED,
+            correlation_id,
+            Severity::Info,
+            json!({ "components": self.components.len() }),
+        );
+        Ok(())
+    }
 
-        shutdown.await;
+    async fn shutdown(&mut self, correlation_id: CorrelationId) -> Result<(), CoreError> {
         info!("получен запрос штатной остановки");
-
+        emit(
+            &self.publisher,
+            types::SYSTEM_SHUTDOWN_REQUESTED,
+            correlation_id,
+            Severity::Info,
+            serde_json::Value::Null,
+        );
         self.set_state(SystemState::ShuttingDown)?;
-        match self.stop_all().await {
+        match self.stop_all(correlation_id).await {
             Ok(()) => {
                 self.set_state(SystemState::Stopped)?;
                 info!("система остановлена");
+                emit(
+                    &self.publisher,
+                    types::SYSTEM_STOPPED,
+                    correlation_id,
+                    Severity::Info,
+                    serde_json::Value::Null,
+                );
                 Ok(())
             }
             Err(e) => {
-                self.set_state(SystemState::Failed)?;
+                self.fail(correlation_id, &e)?;
                 Err(e)
             }
         }
+    }
+
+    /// Переводит систему в `Failed` и сообщает об этом событием.
+    fn fail(&mut self, correlation_id: CorrelationId, cause: &CoreError) -> Result<(), CoreError> {
+        self.set_state(SystemState::Failed)?;
+        emit(
+            &self.publisher,
+            types::SYSTEM_FAILED,
+            correlation_id,
+            Severity::Critical,
+            json!({ "error": cause.to_string(), "error_code": cause.category().code() }),
+        );
+        Ok(())
     }
 
     fn set_state(&mut self, to: SystemState) -> Result<(), CoreError> {
@@ -252,13 +364,19 @@ impl Launcher {
         Ok(())
     }
 
-    async fn start_all(&mut self) -> Result<(), CoreError> {
+    async fn start_all(&mut self, correlation_id: CorrelationId) -> Result<(), CoreError> {
         let timeout = self.operation_timeout;
 
         for managed in &mut self.components {
             managed.transition(ComponentState::Initializing)?;
-            if let Err(e) = managed.invoke(Operation::Initialize, timeout).await {
+            let context =
+                ComponentContext::new(self.bus.publisher(managed.id().clone()), self.bus.clone());
+            if let Err(e) = managed
+                .invoke(Operation::Initialize(context), timeout)
+                .await
+            {
                 managed.mark_failed();
+                emit_module_failed(&self.publisher, correlation_id, managed.id(), &e);
                 return Err(e);
             }
         }
@@ -269,17 +387,25 @@ impl Launcher {
             managed.transition(ComponentState::Starting)?;
             if let Err(e) = managed.invoke(Operation::Start, timeout).await {
                 managed.mark_failed();
+                emit_module_failed(&self.publisher, correlation_id, managed.id(), &e);
                 return Err(e);
             }
             managed.transition(ComponentState::Active)?;
             info!(component = %managed.id(), "компонент запущен");
+            emit(
+                &self.publisher,
+                types::MODULE_STARTED,
+                correlation_id,
+                Severity::Info,
+                json!({ "component": managed.id().as_str() }),
+            );
         }
         Ok(())
     }
 
     /// Останавливает в обратном порядке все компоненты, которым это требуется.
     /// Сбой одного компонента не прерывает остановку остальных.
-    async fn stop_all(&mut self) -> Result<(), CoreError> {
+    async fn stop_all(&mut self, correlation_id: CorrelationId) -> Result<(), CoreError> {
         let timeout = self.operation_timeout;
         let mut failed = Vec::new();
 
@@ -296,6 +422,13 @@ impl Launcher {
                 Ok(()) => {
                     managed.transition(ComponentState::Stopped)?;
                     info!(component = %managed.id(), "компонент остановлен");
+                    emit(
+                        &self.publisher,
+                        types::MODULE_STOPPED,
+                        correlation_id,
+                        Severity::Info,
+                        json!({ "component": managed.id().as_str() }),
+                    );
                 }
                 Err(e) => {
                     error!(
@@ -305,6 +438,7 @@ impl Launcher {
                         "компонент не остановился штатно"
                     );
                     managed.mark_failed();
+                    emit_module_failed(&self.publisher, correlation_id, managed.id(), &e);
                     failed.push(managed.id().clone());
                 }
             }
@@ -316,6 +450,25 @@ impl Launcher {
             Err(CoreError::ShutdownIncomplete(failed))
         }
     }
+}
+
+fn emit_module_failed(
+    publisher: &EventPublisher,
+    correlation_id: CorrelationId,
+    component: &ComponentId,
+    cause: &CoreError,
+) {
+    emit(
+        publisher,
+        types::MODULE_FAILED,
+        correlation_id,
+        Severity::Error,
+        json!({
+            "component": component.as_str(),
+            "error": cause.to_string(),
+            "error_code": cause.category().code(),
+        }),
+    );
 }
 
 #[cfg(test)]
@@ -389,7 +542,10 @@ mod tests {
             &self.manifest
         }
 
-        fn initialize(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
+        fn initialize(
+            &mut self,
+            _context: ComponentContext,
+        ) -> BoxFuture<'_, Result<(), ComponentError>> {
             Box::pin(async move { self.record("initialize") })
         }
 
@@ -420,7 +576,7 @@ mod tests {
     #[tokio::test]
     async fn starts_in_order_and_stops_in_reverse() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.add(TestComponent::boxed("a", &journal)).unwrap();
         launcher.add(TestComponent::boxed("b", &journal)).unwrap();
 
@@ -451,7 +607,7 @@ mod tests {
     #[tokio::test]
     async fn runs_until_shutdown_is_requested() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.add(TestComponent::boxed("a", &journal)).unwrap();
 
         let waited = tokio::time::timeout(
@@ -470,7 +626,7 @@ mod tests {
     #[tokio::test]
     async fn start_failure_stops_started_components() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.add(TestComponent::boxed("a", &journal)).unwrap();
         launcher
             .add(TestComponent::boxed("b", &journal).failing_on("start"))
@@ -510,7 +666,7 @@ mod tests {
     #[tokio::test]
     async fn initialize_failure_releases_prepared_components() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.add(TestComponent::boxed("a", &journal)).unwrap();
         launcher
             .add(TestComponent::boxed("b", &journal).failing_on("initialize"))
@@ -527,7 +683,7 @@ mod tests {
     #[tokio::test]
     async fn stop_timeout_does_not_block_other_components() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(Duration::from_millis(50));
+        let mut launcher = Launcher::new(Duration::from_millis(50), 64);
         launcher.add(TestComponent::boxed("a", &journal)).unwrap();
         launcher
             .add(TestComponent::boxed("slow", &journal).slow_stop(Duration::from_secs(30)))
@@ -551,7 +707,7 @@ mod tests {
     #[tokio::test]
     async fn stop_error_is_reported() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher
             .add(TestComponent::boxed("a", &journal).failing_on("stop"))
             .unwrap();
@@ -563,7 +719,7 @@ mod tests {
 
     #[tokio::test]
     async fn empty_system_runs_and_stops() {
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.run(async {}).await.unwrap();
         assert_eq!(launcher.state(), SystemState::Stopped);
     }
@@ -571,7 +727,7 @@ mod tests {
     #[tokio::test]
     async fn duplicate_ids_are_rejected() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.add(TestComponent::boxed("a", &journal)).unwrap();
         assert!(matches!(
             launcher.add(TestComponent::boxed("a", &journal)),
@@ -582,7 +738,7 @@ mod tests {
     #[tokio::test]
     async fn cannot_run_twice_or_add_after_run() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher.run(async {}).await.unwrap();
 
         assert!(matches!(
@@ -603,7 +759,7 @@ mod tests {
     #[tokio::test]
     async fn dependencies_start_first_and_stop_last() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher
             .add(TestComponent::boxed("api", &journal).depending_on(&["memory"]))
             .unwrap();
@@ -636,7 +792,7 @@ mod tests {
     #[tokio::test]
     async fn missing_dependency_prevents_any_start() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher
             .add(TestComponent::boxed("storage", &journal))
             .unwrap();
@@ -662,7 +818,7 @@ mod tests {
     #[tokio::test]
     async fn dependency_cycle_prevents_any_start() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher
             .add(TestComponent::boxed("a", &journal).depending_on(&["b"]))
             .unwrap();
@@ -680,7 +836,7 @@ mod tests {
     #[tokio::test]
     async fn dependent_is_not_started_when_dependency_fails() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher
             .add(TestComponent::boxed("api", &journal).depending_on(&["storage"]))
             .unwrap();
@@ -698,7 +854,7 @@ mod tests {
     #[tokio::test]
     async fn registry_keeps_manifest_copy() {
         let journal = Journal::default();
-        let mut launcher = Launcher::new(TIMEOUT);
+        let mut launcher = Launcher::new(TIMEOUT, 64);
         launcher
             .add(TestComponent::boxed("memory", &journal).depending_on(&["storage"]))
             .unwrap();
@@ -707,5 +863,153 @@ mod tests {
         assert_eq!(manifest.version(), Version::new(0, 1, 0));
         assert_eq!(manifest.dependencies(), [id("storage")]);
         assert!(launcher.manifest(&id("unknown")).is_none());
+    }
+
+    /// Собирает уже опубликованные события в виде `тип:компонент`.
+    fn drain(sub: &mut Subscription) -> Vec<(String, Arc<crate::event::Event>)> {
+        let mut out = Vec::new();
+        while let Some(Ok(e)) = sub.try_recv() {
+            let who = e.payload()["component"].as_str().unwrap_or("-").to_owned();
+            out.push((format!("{}:{who}", e.event_type()), e));
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn lifecycle_is_published_as_events() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT, 64);
+        let mut sub = launcher.subscribe(id("observer"), EventFilter::all());
+        launcher
+            .add(TestComponent::boxed("api", &journal).depending_on(&["storage"]))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("storage", &journal))
+            .unwrap();
+
+        launcher.run(async {}).await.unwrap();
+
+        let events = drain(&mut sub);
+        let kinds: Vec<&str> = events.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(
+            kinds,
+            [
+                "module.registered:api",
+                "module.registered:storage",
+                "module.started:storage",
+                "module.started:api",
+                "system.started:-",
+                "system.shutdown_requested:-",
+                "module.stopped:api",
+                "module.stopped:storage",
+                "system.stopped:-",
+            ]
+        );
+        assert!(
+            events
+                .iter()
+                .all(|(_, e)| e.source().as_str() == CORE_SOURCE_ID)
+        );
+
+        // Запуск и остановка — две операции, у каждой свой идентификатор корреляции.
+        let corr = |k: &str| {
+            events
+                .iter()
+                .find(|(x, _)| x == k)
+                .unwrap()
+                .1
+                .correlation_id()
+        };
+        assert_eq!(corr("module.started:storage"), corr("system.started:-"));
+        assert_eq!(
+            corr("system.shutdown_requested:-"),
+            corr("system.stopped:-")
+        );
+        assert_ne!(corr("system.started:-"), corr("system.stopped:-"));
+    }
+
+    #[tokio::test]
+    async fn start_failure_is_published() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT, 64);
+        let mut sub = launcher.subscribe(
+            id("observer"),
+            EventFilter::of(["module.failed", "system.failed"]).unwrap(),
+        );
+        launcher
+            .add(TestComponent::boxed("storage", &journal).failing_on("start"))
+            .unwrap();
+
+        launcher.run(async {}).await.unwrap_err();
+
+        let events = drain(&mut sub);
+        let kinds: Vec<&str> = events.iter().map(|(k, _)| k.as_str()).collect();
+        assert_eq!(kinds, ["module.failed:storage", "system.failed:-"]);
+        assert_eq!(events[0].1.severity(), Severity::Error);
+        assert_eq!(events[0].1.payload()["error_code"], "internal");
+        assert_eq!(events[1].1.severity(), Severity::Critical);
+    }
+
+    #[test]
+    fn core_id_is_reserved() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT, 64);
+        assert!(matches!(
+            launcher.add(TestComponent::boxed(CORE_SOURCE_ID, &journal)),
+            Err(CoreError::ReservedComponentId(_))
+        ));
+    }
+
+    /// Компонент, который публикует событие при запуске.
+    struct Announcer {
+        manifest: ComponentManifest,
+        context: Option<ComponentContext>,
+    }
+
+    impl Component for Announcer {
+        fn manifest(&self) -> &ComponentManifest {
+            &self.manifest
+        }
+        fn initialize(
+            &mut self,
+            context: ComponentContext,
+        ) -> BoxFuture<'_, Result<(), ComponentError>> {
+            self.context = Some(context);
+            Box::pin(async { Ok(()) })
+        }
+        fn start(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
+            Box::pin(async move {
+                let context = self.context.as_ref().unwrap();
+                let event = NewEvent::new(
+                    EventType::new("memory.ready").unwrap(),
+                    CorrelationId::new(),
+                );
+                context.publisher().publish(event).unwrap();
+                Ok(())
+            })
+        }
+        fn stop(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
+            Box::pin(async { Ok(()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn component_publishes_under_its_own_id() {
+        let mut launcher = Launcher::new(TIMEOUT, 64);
+        let mut sub = launcher.subscribe(id("observer"), EventFilter::of(["memory.*"]).unwrap());
+        let manifest =
+            ComponentManifest::new(id("memory"), Version::new(0, 1, 0), "память").unwrap();
+        launcher
+            .add(Box::new(Announcer {
+                manifest,
+                context: None,
+            }))
+            .unwrap();
+
+        launcher.run(async {}).await.unwrap();
+
+        let event = sub.try_recv().unwrap().unwrap();
+        assert_eq!(event.event_type().as_str(), "memory.ready");
+        assert_eq!(event.source(), &id("memory"));
     }
 }

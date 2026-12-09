@@ -115,6 +115,10 @@ pub enum CoreError {
     #[error(transparent)]
     Dependency(#[from] DependencyError),
 
+    /// Идентификатор зарезервирован ядром.
+    #[error("идентификатор `{0}` зарезервирован ядром")]
+    ReservedComponentId(ComponentId),
+
     /// Компонент с таким идентификатором уже добавлен.
     #[error("компонент `{0}` уже добавлен")]
     DuplicateComponent(ComponentId),
@@ -158,6 +162,7 @@ impl CoreError {
             Self::Dependency(_) => ErrorCategory::Configuration,
             Self::Component { source, .. } => source.category(),
             Self::DuplicateComponent(_)
+            | Self::ReservedComponentId(_)
             | Self::InvalidComponentTransition { .. }
             | Self::InvalidSystemTransition { .. } => ErrorCategory::Internal,
             Self::Timeout { .. } => ErrorCategory::Resource,
