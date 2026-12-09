@@ -2,7 +2,7 @@
 # Сквозная проверка интеллектуального слоя в контейнерах (docs/04-intelligence/AI_GATEWAY_V1.md §9–11):
 # реестр и ключ модели из секрета, вопрос владельца, сборка запроса из идентичности, личности и памяти без
 # личных воспоминаний, журнал обращений и расходы, отказ модели, отсутствие ключа, неизменность идентичности,
-# личности и памяти (снимок преемственности до и после).
+# личности и памяти при замене модели и перезапуске (снимок преемственности до и после).
 #
 # Использование: scripts/ai-e2e.sh <образ ядра> <образ резервирования>
 # Требования: Docker. Создаёт и удаляет сеть, контейнеры и тома. Сети за пределами Docker и настоящего ключа
@@ -223,7 +223,25 @@ done
 NO_MODEL_KEY=1 expect_code 78 owner ai ask "Привет" | contains "AURORA_E2E_MODEL_KEY" || fail "ошибка не называет секрет"
 pass "без ключа модели ядро и ai ask завершаются с кодом 78"
 
-# --- 5. Модель недоступна: явный отказ (код 1), обращение в журнале с нулевой стоимостью ---
+# --- 5. Замена модели в реестре и перезапуск: Аврора та же, запрос к новой модели тот же ---
+sed -i 's/^id = "local-e2e"$/id = "local-e2e-b"/' "$WORK/test.toml"
+start_core
+for _ in $(seq 1 60); do
+  docker logs "$CORE" 2>&1 | contains "экземпляр зарегистрирован" && break
+  [ "$(docker inspect -f '{{.State.Running}}' "$CORE")" = "true" ] || fail "ядро с новой моделью завершилось при запуске"
+  sleep 0.5
+done
+docker stop -t 20 "$CORE" >/dev/null
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$CORE")" -eq 0 ] || fail "ядро с новой моделью не остановилось штатно"
+out=$(owner ai ask "Какой джаз я люблю?")
+echo "$out" | contains '"model": "local-e2e-b"' || fail "ответила не новая модель: $out"
+body() { docker exec "$MODEL" cat "/tmp/request.$1" | tr -d '\r' | sed '1,/^$/d'; }
+[ -n "$(body 1)" ] && [ "$(body 1)" = "$(body 2)" ] || fail "запрос к новой модели отличается: $(body 1) / $(body 2)"
+[ "$(sql "SELECT count(*) FROM intelligence.requests WHERE outcome = 'ok' AND model_id = 'local-e2e-b'")" = 1 ] \
+  || fail "обращение к новой модели не записано"
+pass "замена модели и перезапуск: новой модели ушёл тот же запрос (та же Аврора)"
+
+# --- 6. Модель недоступна: явный отказ (код 1), обращение в журнале с нулевой стоимостью ---
 docker rm -f "$MODEL" >/dev/null
 out=$(expect_code 1 owner ai ask "Что ты помнишь про джаз?")
 echo "$out" | contains "записано в журнал" || fail "нет ссылки на журнал: $out"
@@ -231,13 +249,13 @@ echo "$out" | contains "записано в журнал" || fail "нет ссы
   || fail "отказ не записан: $(sql "SELECT outcome, cost_micro FROM intelligence.requests")"
 pass "модель недоступна: ответ не имитируется (код 1), обращение записано"
 
-# --- 6. Расходы ---
+# --- 7. Расходы ---
 out=$(owner ai usage --from "$(date -u +%Y-%m-%d)")
-echo "$out" | tr -d ' \n' | contains '"totals":\[{"cost":"0.000420","currency":"USD","failed":0,"requests":1}\]' \
+echo "$out" | tr -d ' \n' | contains '"totals":\[{"cost":"0.000840","currency":"USD","failed":0,"requests":2}\]' \
   && echo "$out" | contains '"failed_without_answer": 1' || fail "итоги расходов не те: $out"
 pass "ai usage: обращения и расходы за день"
 
-# --- 7. Ответы модели не изменили идентичность, личность и память ---
+# --- 8. Ответы модели не изменили идентичность, личность и память ---
 out=$(NO_MODEL_KEY=1 expect_code 0 owner continuity compare - < "$WORK/before.json")
 [ "$(json_field status "$out")" = "identical" ] || fail "после обращений к модели снимок изменился: $out"
 pass "снимок преемственности после обращений к модели — identical"

@@ -266,6 +266,16 @@ Circuit Breaker: после 3 сбоев подряд (`Transient`, `Protocol`) 
 пустые строки удержания соединения, коды 400/401/402/422/429/500/503, превышение времени, ключ не попадает в
 ошибки.
 
+Реализация: тесты на PostgreSQL в `core/tests/ai.rs` и сквозная проверка `scripts/ai-e2e.sh` (CI):
+
+| Пункт | Тест |
+|---|---|
+| 1 | `request_does_not_depend_on_model`: модели A и B получают одинаковые сообщения; отличается только модель с `allow_personal = true`. В `ai-e2e.sh` (шаг 5) тело HTTP-запроса к новой модели совпадает с телом запроса к прежней байт в байт |
+| 2 | `model_swap_keeps_aurora_identical`: ответ модели A с попыткой «сменить имя и удалить память», затем новый шлюз с моделью B — снимок `identical`. В `ai-e2e.sh` (шаги 5, 8) модель заменяется в конфигурации, ядро перезапускается, `aurora continuity compare` — `identical` |
+| 3 | `fallback_and_failure_are_journaled`; `ai-e2e.sh` шаг 6 |
+| 4 | `answer_is_built_from_aurora_data_and_journaled`, `fallback_and_failure_are_journaled` (запрос, полученный поддельным поставщиком); `ai-e2e.sh` шаг 2 (запрос, полученный HTTP-сервером) |
+| 5 | `model_swap_keeps_aurora_identical`: вершины историй идентичности, личности и памяти до и после совпадают |
+
 ## 12. Не реализовано в версии 1 (TBD)
 
 | Требование | Где | Когда |
