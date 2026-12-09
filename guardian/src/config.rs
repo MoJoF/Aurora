@@ -14,6 +14,11 @@ use serde::Deserialize;
 /// Переменная окружения с путём к файлу конфигурации.
 pub const ENV_VAR_CONFIG: &str = "AURORA_GUARDIAN_CONFIG";
 
+/// Переменные окружения, которые guardian передаёт `aurora` (`AUTHORIZATION_PROCESS.md` §5, ADR-0012).
+pub const ENV_AURORA_NODE: &str = "AURORA_NODE";
+pub const ENV_AURORA_OWNER_KEYS: &str = "AURORA_OWNER_KEYS";
+pub const ENV_AURORA_AUDIT_SOCKET: &str = "AURORA_AUDIT_SOCKET";
+
 /// Путь по умолчанию.
 pub const DEFAULT_CONFIG_PATH: &str = "/etc/aurora-guardian/guardian.toml";
 
@@ -41,6 +46,8 @@ struct RawConfig {
     listen: SocketAddr,
     state_dir: PathBuf,
     grace_period_secs: u64,
+    #[serde(default)]
+    audit_socket: Option<PathBuf>,
     aurora: RawAurora,
     owner_keys: Vec<RawKey>,
 }
@@ -85,6 +92,8 @@ pub struct Config {
     pub listen: SocketAddr,
     pub state_dir: PathBuf,
     pub grace_period: Duration,
+    /// Сокет приёма записей аудита ядра (ADR-0012); без него ядро не может вести аудит через guardian.
+    pub audit_socket: Option<PathBuf>,
     pub aurora: AuroraLaunch,
     pub owner_keys: Vec<(KeyId, OwnerPublicKey)>,
 }
@@ -108,9 +117,12 @@ impl Config {
                 "grace_period_secs должен быть от 1 до {MAX_GRACE_SECS}"
             )));
         }
-        if !raw.state_dir.has_root() || !raw.aurora.program.has_root() {
+        if !raw.state_dir.has_root()
+            || !raw.aurora.program.has_root()
+            || raw.audit_socket.as_ref().is_some_and(|p| !p.has_root())
+        {
             return Err(ConfigError::Invalid(
-                "state_dir и aurora.program должны быть абсолютными путями".into(),
+                "state_dir, audit_socket и aurora.program должны быть абсолютными путями".into(),
             ));
         }
         let user = match (raw.aurora.uid, raw.aurora.gid) {
@@ -145,15 +157,33 @@ impl Config {
             owner_keys.push((key.id, public));
         }
 
+        // Узел, ключи владельца и сокет аудита ядро получает только от guardian: значения из `aurora.env`
+        // с теми же именами заменяются.
+        let mut env = raw.aurora.env;
+        env.insert(ENV_AURORA_NODE.into(), raw.node.to_string());
+        env.insert(
+            ENV_AURORA_OWNER_KEYS.into(),
+            owner_keys
+                .iter()
+                .map(|(id, key)| format!("{id}={}", key.to_base64()))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        env.remove(ENV_AURORA_AUDIT_SOCKET);
+        if let Some(socket) = &raw.audit_socket {
+            env.insert(ENV_AURORA_AUDIT_SOCKET.into(), socket.display().to_string());
+        }
+
         Ok(Self {
             node: raw.node,
             listen: raw.listen,
             state_dir: raw.state_dir,
             grace_period: Duration::from_secs(raw.grace_period_secs),
+            audit_socket: raw.audit_socket,
             aurora: AuroraLaunch {
                 program: raw.aurora.program,
                 args: raw.aurora.args,
-                env: raw.aurora.env,
+                env,
                 user,
             },
             owner_keys,
@@ -262,6 +292,42 @@ public_key = "{public_key}"
             .find(|l| l.starts_with("public_key"))
             .unwrap()
             .to_string()
+    }
+
+    #[test]
+    fn identity_keys_and_audit_socket_are_passed_to_aurora() {
+        let key = public();
+        let text = sample(&key)
+            .replace(
+                "grace_period_secs = 10",
+                "grace_period_secs = 10
+audit_socket = \"/run/aurora-guardian/audit.sock\"",
+            )
+            .replace(
+                "AURORA_ENV = \"production\"",
+                "AURORA_ENV = \"production\", AURORA_NODE = \"forged\"",
+            );
+        let config = parse(&text).unwrap();
+        let env = &config.aurora.env;
+        assert_eq!(
+            env.get(ENV_AURORA_NODE).map(String::as_str),
+            Some("aurora-test")
+        );
+        assert_eq!(
+            env.get(ENV_AURORA_OWNER_KEYS).cloned(),
+            Some(format!("owner={key}"))
+        );
+        assert_eq!(
+            env.get(ENV_AURORA_AUDIT_SOCKET).map(String::as_str),
+            Some("/run/aurora-guardian/audit.sock")
+        );
+        assert!(
+            !parse(&sample(&key))
+                .unwrap()
+                .aurora
+                .env
+                .contains_key(ENV_AURORA_AUDIT_SOCKET)
+        );
     }
 
     #[test]

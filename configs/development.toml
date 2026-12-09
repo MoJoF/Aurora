@@ -22,3 +22,13 @@ check_interval_secs = 10
 max_restarts = 3
 # Окно подсчёта перезапусков, секунды (1..=86400).
 window_secs = 600
+
+[audit]
+# Разработка: локальный журнал с цепочкой хешей. В рабочем окружении — только "guardian".
+sink = "file"
+file_path = "data/audit/core-audit.jsonl"
+
+[admin]
+# Административный канал подписанных команд владельца. Узел и ключи передаёт guardian
+# (AURORA_NODE, AURORA_OWNER_KEYS); при запуске без guardian канал выключен.
+enabled = false

@@ -10,6 +10,7 @@ ADMIN=${2:?укажите путь к aurora-admin}
 NAME=aurora-guardian-e2e
 VOLUME=aurora-guardian-e2e-state
 PORT=17070
+CORE_PORT=17071
 NODE=aurora-e2e
 WORK=$(mktemp -d)
 # Git Bash на Windows: пути внутри контейнера не преобразовывать, путь к файлу хоста — в формате Windows.
@@ -28,6 +29,7 @@ cleanup_on_start
 fail() { echo "ПРОВАЛ: $*" >&2; docker logs "$NAME" 2>&1 | tail -40 >&2 || true; exit 1; }
 pass() { echo "ok: $*"; }
 
+core() { "$ADMIN" core "$@" --key "$(host_path "$WORK/owner.key")" --node "$NODE" --address "127.0.0.1:$CORE_PORT"; }
 admin() { "$ADMIN" guardian "$@" --key "$(host_path "$WORK/owner.key")" --node "$NODE" --address "127.0.0.1:$PORT"; }
 
 # Процессы пользователя aurora (uid 10001) внутри контейнера, кроме завершившихся.
@@ -52,6 +54,7 @@ node = "$NODE"
 listen = "0.0.0.0:7070"
 state_dir = "/var/lib/aurora-guardian"
 grace_period_secs = 5
+audit_socket = "/run/aurora-guardian/audit.sock"
 
 [aurora]
 program = "/usr/local/bin/aurora"
@@ -70,6 +73,7 @@ run_container() {
     --cap-drop ALL --cap-add KILL --cap-add SETUID --cap-add SETGID \
     --security-opt no-new-privileges:true \
     -p "127.0.0.1:$PORT:7070" \
+    -p "127.0.0.1:$CORE_PORT:7071" \
     -v "$(host_path "$WORK/guardian.toml"):/etc/aurora-guardian/guardian.toml:ro" \
     -v "$VOLUME:/var/lib/aurora-guardian" \
     "$IMAGE" >/dev/null
@@ -91,6 +95,18 @@ sleep 1
 [ "$(aurora_procs)" -ge 1 ] || fail "aurora не запущена под uid 10001"
 pass "aurora работает под uid 10001, состояние running"
 
+# --- 2a. Административный канал ядра: авторизация и аудит у guardian ---
+for _ in $(seq 1 50); do core status >/dev/null 2>&1 && break; sleep 0.2; done
+reply=$(core status) || fail "ядро не выполнило status: $reply"
+echo "$reply" | grep -q '"system": "Running"' || fail "ожидалось Running: $reply"
+if reply=$(core restart ghost); then fail "команда для несуществующего компонента выполнена: $reply"; fi
+echo "$reply" | grep -q 'resource.unknown' || fail "ожидался отказ resource.unknown: $reply"
+records=$(docker exec "$NAME" sh -c 'wc -l < /var/lib/aurora-guardian/core-audit.jsonl')
+[ "$records" -ge 3 ] || fail "в журнале аудита ядра $records записей, ожидалось не меньше 3"
+docker exec "$NAME" aurora-guardian verify-audit /var/lib/aurora-guardian/core-audit.jsonl \
+  | grep -q "цепочка цела" || fail "журнал аудита ядра нарушен"
+pass "канал ядра: status выполнен, несуществующий компонент запрещён, решения записаны у guardian ($records)"
+
 # --- 3. Разделение привилегий: aurora не может воздействовать на guardian ---
 GUARDIAN_PID=$(docker exec "$NAME" cat /proc/1/task/1/children | awk '{print $1}')
 [ -n "$GUARDIAN_PID" ] || fail "не найден pid guardian"
@@ -99,6 +115,7 @@ if docker exec -u 10001 "$NAME" sh -c "kill -9 1" 2>/dev/null; then fail "uid 10
 if docker exec -u 10001 "$NAME" ls /var/lib/aurora-guardian >/dev/null 2>&1; then fail "uid 10001 читает каталог guardian"; fi
 if docker exec -u 10001 "$NAME" sh -c 'echo x >> /etc/aurora-guardian/guardian.toml' 2>/dev/null; then fail "uid 10001 изменил конфигурацию guardian"; fi
 if docker exec -u 10001 "$NAME" sh -c 'echo x > /var/lib/aurora-guardian/state.json' 2>/dev/null; then fail "uid 10001 изменил состояние guardian"; fi
+if docker exec -u 10001 "$NAME" sh -c 'echo x >> /var/lib/aurora-guardian/core-audit.jsonl' 2>/dev/null; then fail "uid 10001 дописал журнал аудита ядра в обход guardian"; fi
 pass "uid 10001 не может завершить guardian, прочитать и изменить его файлы"
 
 # --- 4. Процесс, отделившийся от группы (setsid), тоже будет остановлен ---

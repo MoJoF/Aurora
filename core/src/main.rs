@@ -1,16 +1,22 @@
 //! Точка входа процесса `aurora`.
 //!
 //! Последовательность: окружение (`AURORA_ENV`) → конфигурация → журналирование →
-//! асинхронная среда → запуск компонентов → ожидание сигнала остановки → штатная остановка.
+//! асинхронная среда → аудит и административный канал → запуск компонентов → ожидание сигнала
+//! остановки → штатная остановка.
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-use aurora_core::config::{self, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT};
+use aurora_core::admin::{self, AdminService};
+use aurora_core::config::{
+    self, ConfigError, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT,
+};
+use aurora_core::security::audit;
 use aurora_core::{
-    COMPONENT_NAME, CoreError, Environment, Launcher, LauncherSettings, VERSION, logging,
+    COMPONENT_NAME, CoreConfig, CoreError, Environment, Launcher, LauncherSettings,
+    PermissionManager, VERSION, logging,
 };
 use tracing::{error, info};
 
@@ -50,7 +56,17 @@ fn run() -> Result<(), CoreError> {
 
     let result = runtime.block_on(async {
         let mut launcher = Launcher::new(LauncherSettings::from_config(&config));
-        // Компоненты подсистем добавляются здесь по мере их реализации (PHASE-02+).
+        // Компоненты подсистем добавляются здесь по мере их реализации.
+
+        // Аудит и авторизация (PHASE-03): без аудита защищённые операции невозможны.
+        let audit = audit::open(
+            &config.audit,
+            std::env::var_os(audit::ENV_AUDIT_SOCKET).map(PathBuf::from),
+        )?;
+        let permissions = PermissionManager::new(audit, launcher.state_view());
+        if config.admin.enabled {
+            start_admin(&config, permissions, &launcher).await?;
+        }
         launcher.run(shutdown_signal()).await
     });
 
@@ -58,6 +74,37 @@ fn run() -> Result<(), CoreError> {
         error!(error = %e, error_code = e.category().code(), "{COMPONENT_NAME} завершился с ошибкой");
     }
     result
+}
+
+/// Открывает административный канал подписанных команд владельца.
+async fn start_admin(
+    config: &CoreConfig,
+    permissions: PermissionManager,
+    launcher: &Launcher,
+) -> Result<(), CoreError> {
+    let verifier = admin::verifier_from_env(
+        std::env::var(admin::ENV_NODE).ok(),
+        std::env::var(admin::ENV_OWNER_KEYS).ok(),
+    )?;
+    let address = config
+        .admin
+        .listen
+        .ok_or(CoreError::Config(ConfigError::Invalid {
+            field: "admin.listen",
+            reason: "не задан".into(),
+        }))?;
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .map_err(|source| CoreError::AdminListen { address, source })?;
+    info!(%address, node = %verifier.node(), "административный канал открыт");
+    let service = AdminService::new(
+        verifier,
+        permissions,
+        launcher.control(),
+        launcher.state_view(),
+    );
+    tokio::spawn(admin::serve(listener, std::sync::Arc::new(service)));
+    Ok(())
 }
 
 /// Ожидает запроса штатной остановки: Ctrl+C, а на Unix также SIGTERM (`docker stop`, systemd).

@@ -109,6 +109,135 @@ impl AuditSink for FileSink {
     }
 }
 
+/// Переменная окружения с путём к сокету аудита guardian (задаёт guardian).
+pub const ENV_AUDIT_SOCKET: &str = "AURORA_AUDIT_SOCKET";
+
+/// Время ожидания подтверждения записи от guardian.
+#[cfg(unix)]
+const GUARDIAN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Журнал guardian: запись передаётся строкой JSON, guardian отвечает `ok <seq> <hash>` после `fsync`
+/// или `err <причина>`. Записанное ядро изменить не может (ADR-0012).
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct GuardianSink {
+    path: std::path::PathBuf,
+    connection: tokio::sync::Mutex<Option<tokio::io::BufReader<tokio::net::UnixStream>>>,
+}
+
+#[cfg(unix)]
+impl GuardianSink {
+    #[must_use]
+    pub fn new(path: std::path::PathBuf) -> Self {
+        Self {
+            path,
+            connection: tokio::sync::Mutex::new(None),
+        }
+    }
+
+    async fn exchange(&self, line: String) -> Result<AuditHead, AuditError> {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let mut connection = self.connection.lock().await;
+        let mut last_error = String::new();
+        // Вторая попытка — после переподключения (guardian мог перезапуститься).
+        for _ in 0..2 {
+            if connection.is_none() {
+                match tokio::net::UnixStream::connect(&self.path).await {
+                    Ok(stream) => *connection = Some(tokio::io::BufReader::new(stream)),
+                    Err(e) => {
+                        return Err(AuditError::Unavailable(format!(
+                            "{}: {e}",
+                            self.path.display()
+                        )));
+                    }
+                }
+            }
+            let Some(stream) = connection.as_mut() else {
+                continue;
+            };
+            let attempt = async {
+                stream.get_mut().write_all(line.as_bytes()).await?;
+                let mut reply = String::new();
+                stream.read_line(&mut reply).await?;
+                Ok::<_, std::io::Error>(reply)
+            };
+            match tokio::time::timeout(GUARDIAN_TIMEOUT, attempt).await {
+                Ok(Ok(reply)) if !reply.is_empty() => return parse_reply(reply.trim_end()),
+                Ok(Ok(_)) => last_error = "guardian закрыл соединение".into(),
+                Ok(Err(e)) => last_error = e.to_string(),
+                Err(_) => last_error = "guardian не ответил вовремя".into(),
+            }
+            *connection = None;
+        }
+        Err(AuditError::Unavailable(last_error))
+    }
+}
+
+#[cfg(unix)]
+fn parse_reply(reply: &str) -> Result<AuditHead, AuditError> {
+    let mut parts = reply.splitn(3, ' ');
+    match (parts.next(), parts.next(), parts.next()) {
+        (Some("ok"), Some(seq), Some(hash)) => seq
+            .parse()
+            .map(|seq| AuditHead {
+                seq,
+                hash: hash.to_string(),
+            })
+            .map_err(|_| AuditError::Write(format!("некорректный ответ guardian: {reply}"))),
+        (Some("err"), ..) => Err(AuditError::Write(reply.to_string())),
+        _ => Err(AuditError::Write(format!(
+            "некорректный ответ guardian: {reply}"
+        ))),
+    }
+}
+
+#[cfg(unix)]
+impl AuditSink for GuardianSink {
+    fn append(&self, entry: serde_json::Value) -> BoxFuture<'_, Result<AuditHead, AuditError>> {
+        Box::pin(async move {
+            let mut line =
+                serde_json::to_string(&entry).map_err(|e| AuditError::Write(e.to_string()))?;
+            line.push('\n');
+            self.exchange(line).await
+        })
+    }
+}
+
+/// Открывает хранилище аудита по конфигурации.
+///
+/// # Errors
+/// [`AuditError::Unavailable`], если хранилище не открыть или оно не поддерживается на этой ОС.
+pub fn open(
+    config: &crate::config::AuditConfig,
+    socket: Option<std::path::PathBuf>,
+) -> Result<AuditTrail, AuditError> {
+    use crate::config::AuditSinkKind;
+    match (config.sink, &config.file_path) {
+        (AuditSinkKind::File, Some(path)) => Ok(AuditTrail::new(Arc::new(FileSink::open(path)?))),
+        (AuditSinkKind::File, None) => {
+            Err(AuditError::Unavailable("не указан audit.file_path".into()))
+        }
+        (AuditSinkKind::Guardian, _) => {
+            let socket = socket.ok_or_else(|| {
+                AuditError::Unavailable(format!(
+                    "не задана {ENV_AUDIT_SOCKET} (её задаёт guardian)"
+                ))
+            })?;
+            #[cfg(unix)]
+            {
+                Ok(AuditTrail::new(Arc::new(GuardianSink::new(socket))))
+            }
+            #[cfg(not(unix))]
+            {
+                let _ = socket;
+                Err(AuditError::Unavailable(
+                    "аудит через guardian поддерживается только на Unix".into(),
+                ))
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod testing {
     use super::*;

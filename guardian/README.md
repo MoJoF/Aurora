@@ -26,6 +26,7 @@ node = "aurora-vps-1"                 # идентификатор узла; к�
 listen = "0.0.0.0:7070"               # в контейнере; наружу порт публикуется только на 127.0.0.1 хоста
 state_dir = "/var/lib/aurora-guardian" # состояние, кэш повторов, аварийный журнал (права 0700)
 grace_period_secs = 10                # ожидание штатной остановки перед SIGKILL, 1–120
+audit_socket = "/run/aurora-guardian/audit.sock"  # приём аудита ядра (ADR-0012); только Unix
 
 [aurora]
 program = "/usr/local/bin/aurora"     # абсолютный путь
@@ -46,6 +47,12 @@ public_key = "<base64 открытого ключа из aurora-admin keygen>"
 | `state.json` | `running` / `locked`; повреждённый файл считается `locked` |
 | `replay.json` | Идентификаторы исполненных команд до истечения их срока |
 | `emergency-audit.jsonl` | Аварийный журнал с цепочкой SHA-256; нарушенный журнал сохраняется как `*.broken-<время>` |
+| `core-audit.jsonl` | Записи аудита ядра (решения авторизации и результаты операций) с цепочкой SHA-256; предел 100 МиБ |
+
+## Что guardian передаёт `aurora`
+
+`AURORA_NODE`, `AURORA_OWNER_KEYS` (`id=ключ,...`) и `AURORA_AUDIT_SOCKET` задаются guardian из его конфигурации
+и заменяют одноимённые значения из `aurora.env`: узел и ключи владельца ядро получает только отсюда.
 
 ## Проверки
 

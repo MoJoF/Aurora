@@ -23,7 +23,7 @@ aurora-owner-auth = { version = "0.0.1", path = "../owner-auth" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
-tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "signal", "time", "sync"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "signal", "time", "sync", "net", "io-util"] }
 toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "env-filter", "ansi", "std"] }

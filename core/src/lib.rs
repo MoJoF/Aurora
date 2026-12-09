@@ -8,6 +8,7 @@
 //! PHASE-02 — зависимости, манифест, Event Bus, снимок состояния, наблюдение и восстановление;
 //! PHASE-03 (в работе) — авторизация защищённых операций и аудит (`security`).
 
+pub mod admin;
 pub mod component;
 pub mod config;
 pub mod dependency;

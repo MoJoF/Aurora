@@ -100,6 +100,13 @@ fn run(path: PathBuf) -> ExitCode {
             }
         };
         info!(node = %config.node, address = %config.listen, "aurora-guardian запущен");
+        // Приём аудита ядра открывается до запуска aurora (ADR-0012).
+        if let Some(socket) = config.audit_socket.clone() {
+            if let Err(e) = start_audit_server(&socket, &config.state_dir) {
+                error!(socket = %socket.display(), error = %e, "не удалось открыть приём аудита ядра");
+                return EXIT_INTERNAL;
+            }
+        }
         let guardian = match Guardian::start(config) {
             Ok(guardian) => guardian,
             Err(e) => {
@@ -111,6 +118,40 @@ fn run(path: PathBuf) -> ExitCode {
         tokio::spawn(server::serve(listener, requests_tx));
         guardian.run(requests_rx, shutdown_signal()).await
     }))
+}
+
+/// Открывает сокет и журнал аудита ядра.
+#[cfg(unix)]
+fn start_audit_server(
+    socket: &std::path::Path,
+    state_dir: &std::path::Path,
+) -> std::io::Result<()> {
+    use aurora_guardian::audit_server;
+    // Каталог создаётся с правами 0700, как для состояния guardian.
+    aurora_guardian::store::Store::open(state_dir)?;
+    let journal = state_dir.join(audit_server::CORE_AUDIT_FILE);
+    let (log, outcome) = audit::AuditLog::open(&journal, aurora_owner_auth::unix_now())?;
+    if let audit::OpenOutcome::BrokenPreserved {
+        error,
+        preserved_as,
+    } = outcome
+    {
+        error!(%error, preserved_as = %preserved_as.display(), "журнал аудита ядра нарушен, начат новый");
+    }
+    let listener = audit_server::bind(socket)?;
+    tokio::spawn(audit_server::serve(
+        listener,
+        std::sync::Arc::new(std::sync::Mutex::new(log)),
+    ));
+    info!(socket = %socket.display(), "приём аудита ядра открыт");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn start_audit_server(_: &std::path::Path, _: &std::path::Path) -> std::io::Result<()> {
+    Err(std::io::Error::other(
+        "приём аудита ядра поддерживается только на Unix",
+    ))
 }
 
 /// Запрос штатной остановки: Ctrl+C, а на Unix также SIGTERM.

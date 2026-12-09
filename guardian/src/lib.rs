@@ -7,6 +7,8 @@
 
 /// Журнал с цепочкой хешей (общий крейт).
 pub use aurora_audit_chain as audit;
+#[cfg(unix)]
+pub mod audit_server;
 pub mod config;
 pub mod controller;
 pub mod process;

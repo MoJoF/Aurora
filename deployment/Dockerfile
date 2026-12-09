@@ -52,8 +52,10 @@ COPY --from=build /src/target/release/aurora-guardian /usr/local/bin/aurora-guar
 COPY configs/ /etc/aurora/configs/
 
 # Каталог состояния guardian: только root (аварийное состояние, кэш повторов, аварийный журнал).
+# Каталог сокета аудита ядра: сокет создаёт guardian, ядро только подключается (ADR-0012).
 RUN install -d -m 0700 -o root -g root /var/lib/aurora-guardian \
- && install -d -m 0755 -o root -g root /etc/aurora-guardian
+ && install -d -m 0755 -o root -g root /etc/aurora-guardian \
+ && install -d -m 0755 -o root -g root /run/aurora-guardian
 
 # guardian работает от root, чтобы запускать aurora под uid 10001 и завершать её процессы;
 # capabilities ограничиваются при запуске контейнера (docker-compose.prod.yml).

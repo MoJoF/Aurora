@@ -157,6 +157,18 @@ pub enum CoreError {
     /// Не удалось создать асинхронную среду выполнения.
     #[error("не удалось создать среду выполнения: {0}")]
     Runtime(#[source] std::io::Error),
+
+    /// Хранилище аудита недоступно при запуске: без аудита защищённые операции невозможны.
+    #[error(transparent)]
+    Audit(#[from] crate::security::audit::AuditError),
+
+    /// Не удалось открыть административный канал.
+    #[error("административный канал {address}: {source}")]
+    AdminListen {
+        address: std::net::SocketAddr,
+        #[source]
+        source: std::io::Error,
+    },
 }
 
 impl CoreError {
@@ -176,6 +188,8 @@ impl CoreError {
             Self::Timeout { .. } => ErrorCategory::Resource,
             Self::ShutdownIncomplete(_) => ErrorCategory::Critical,
             Self::Runtime(_) => ErrorCategory::Resource,
+            Self::Audit(_) => ErrorCategory::Storage,
+            Self::AdminListen { .. } => ErrorCategory::Network,
         }
     }
 

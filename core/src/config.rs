@@ -183,6 +183,36 @@ impl RecoveryConfig {
     }
 }
 
+/// Куда ядро пишет аудит (ADR-0012).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuditSinkKind {
+    /// Локальный файл с цепочкой хешей — только разработка и испытания: Аврора может его изменить.
+    File,
+    /// Журнал guardian через локальный сокет (путь — из `AURORA_AUDIT_SOCKET`, задаёт guardian).
+    Guardian,
+}
+
+/// Секция `[audit]`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AuditConfig {
+    pub sink: AuditSinkKind,
+    /// Путь к файлу для `sink = "file"`.
+    #[serde(default)]
+    pub file_path: Option<PathBuf>,
+}
+
+/// Секция `[admin]`: административный канал подписанных команд владельца (`AUTHORIZATION_PROCESS.md` §5).
+/// Узел и открытые ключи владельца передаёт guardian через `AURORA_NODE` и `AURORA_OWNER_KEYS`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AdminConfig {
+    pub enabled: bool,
+    #[serde(default)]
+    pub listen: Option<std::net::SocketAddr>,
+}
+
 /// Конфигурация ядра.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -194,6 +224,8 @@ pub struct CoreConfig {
     pub event_bus: EventBusConfig,
     pub health: HealthConfig,
     pub recovery: RecoveryConfig,
+    pub audit: AuditConfig,
+    pub admin: AdminConfig,
 }
 
 /// Ошибка конфигурации.
@@ -310,6 +342,46 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
         config.recovery.window_secs,
         &RESTART_WINDOW_RANGE_SECS,
     )?;
+    let invalid = |field, reason: &str| ConfigError::Invalid {
+        field,
+        reason: reason.to_string(),
+    };
+    match (config.audit.sink, &config.audit.file_path) {
+        (AuditSinkKind::File, None) => {
+            return Err(invalid("audit.file_path", "обязателен для sink = \"file\""));
+        }
+        (AuditSinkKind::Guardian, Some(_)) => {
+            return Err(invalid(
+                "audit.file_path",
+                "не применяется к sink = \"guardian\"",
+            ));
+        }
+        _ => {}
+    }
+    if config.admin.enabled && config.admin.listen.is_none() {
+        return Err(invalid(
+            "admin.listen",
+            "обязателен, если admin.enabled = true",
+        ));
+    }
+    // Безопасная конфигурация рабочих окружений (TASK-0040).
+    if matches!(
+        config.environment,
+        Environment::Production | Environment::Staging
+    ) {
+        if config.audit.sink != AuditSinkKind::Guardian {
+            return Err(invalid(
+                "audit.sink",
+                "в рабочем окружении аудит хранит только guardian (локальный файл Аврора может изменить)",
+            ));
+        }
+        if config.logging.format != LogFormat::Json {
+            return Err(invalid(
+                "logging.format",
+                "в рабочем окружении журналы только в формате json",
+            ));
+        }
+    }
     Ok(())
 }
 
@@ -354,6 +426,13 @@ check_interval_secs = 30
 [recovery]
 max_restarts = 3
 window_secs = 600
+
+[audit]
+sink = "file"
+file_path = "data/audit/core-audit.jsonl"
+
+[admin]
+enabled = false
 "#;
 
     fn path() -> PathBuf {
@@ -405,6 +484,73 @@ window_secs = 600
             parse(&text, &path(), Environment::Development),
             Err(ConfigError::Parse { .. })
         ));
+    }
+
+    #[test]
+    fn audit_and_admin_rules() {
+        let dev = |text: &str| parse(text, &path(), Environment::Development);
+        assert!(matches!(
+            dev(&VALID.replace(
+                "file_path = \"data/audit/core-audit.jsonl\"
+",
+                ""
+            )),
+            Err(ConfigError::Invalid {
+                field: "audit.file_path",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dev(&VALID.replace("sink = \"file\"", "sink = \"guardian\"")),
+            Err(ConfigError::Invalid {
+                field: "audit.file_path",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dev(&VALID.replace("enabled = false", "enabled = true")),
+            Err(ConfigError::Invalid {
+                field: "admin.listen",
+                ..
+            })
+        ));
+        let admin = VALID.replace(
+            "enabled = false",
+            "enabled = true
+listen = \"127.0.0.1:7071\"",
+        );
+        assert!(dev(&admin).is_ok());
+    }
+
+    #[test]
+    fn production_requires_guardian_audit_and_json_logs() {
+        let prod = VALID.replace(
+            "environment = \"development\"",
+            "environment = \"production\"",
+        );
+        let guardian = prod
+            .replace("sink = \"file\"", "sink = \"guardian\"")
+            .replace(
+                "file_path = \"data/audit/core-audit.jsonl\"
+",
+                "",
+            );
+        let p = |text: &str| parse(text, &path(), Environment::Production);
+        assert!(matches!(
+            p(&prod),
+            Err(ConfigError::Invalid {
+                field: "audit.sink",
+                ..
+            })
+        ));
+        assert!(matches!(
+            p(&guardian),
+            Err(ConfigError::Invalid {
+                field: "logging.format",
+                ..
+            })
+        ));
+        assert!(p(&guardian.replace("format = \"pretty\"", "format = \"json\"")).is_ok());
     }
 
     #[test]
