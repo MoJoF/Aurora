@@ -6,8 +6,8 @@
 //!
 //! Состояние: PHASE-01 — конфигурация, журналирование, категории ошибок,
 //! интерфейс компонента, состояния системы, запуск и штатная остановка.
-//! PHASE-02 (в работе) — манифест компонента, проверка зависимостей, Event Bus.
-//! State Manager, Health Monitor, Error Handler — ещё не реализованы.
+//! PHASE-02 (в работе) — манифест компонента, проверка зависимостей, Event Bus,
+//! State Manager. Health Monitor, Error Handler — ещё не реализованы.
 
 pub mod component;
 pub mod config;
@@ -18,6 +18,7 @@ pub mod launcher;
 pub mod lifecycle;
 pub mod logging;
 pub mod manifest;
+pub mod state;
 
 pub use component::{BoxFuture, Component, ComponentContext, ComponentId, ComponentState};
 pub use config::{CoreConfig, Environment};
@@ -30,6 +31,7 @@ pub use event::{
 pub use launcher::Launcher;
 pub use lifecycle::SystemState;
 pub use manifest::{ComponentManifest, ManifestError, Version};
+pub use state::{ComponentStatus, StateView, SystemSnapshot};
 
 /// Версия сборки ядра (из `Cargo.toml` workspace).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

@@ -10,6 +10,7 @@ use std::pin::Pin;
 use crate::error::ComponentError;
 use crate::event::{EventBus, EventFilter, EventPublisher, Subscription};
 use crate::manifest::ComponentManifest;
+use crate::state::StateView;
 
 /// Упакованный future: делает трейт [`Component`] пригодным для `dyn` без макросов.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -116,17 +117,27 @@ impl ComponentState {
 /// Права, которые ядро выдаёт компоненту при инициализации.
 ///
 /// Компонент получает только то, что здесь есть: публикацию событий от своего
-/// имени и подписку на события (`CORE_ARCHITECTURE.md` §7.3). Права проверки
+/// имени, подписку на события и чтение состояния системы (`CORE_ARCHITECTURE.md` §7.3). Права проверки
 /// полномочий и доступ к хранилищам добавятся в PHASE-03/04.
 #[derive(Debug, Clone)]
 pub struct ComponentContext {
     publisher: EventPublisher,
     bus: EventBus,
+    state: StateView,
 }
 
 impl ComponentContext {
-    pub(crate) fn new(publisher: EventPublisher, bus: EventBus) -> Self {
-        Self { publisher, bus }
+    pub(crate) fn new(publisher: EventPublisher, bus: EventBus, state: StateView) -> Self {
+        Self {
+            publisher,
+            bus,
+            state,
+        }
+    }
+
+    /// Состояние системы и компонентов, только чтение.
+    pub fn state(&self) -> &StateView {
+        &self.state
     }
 
     /// Идентификатор компонента, которому выдан контекст.

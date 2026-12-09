@@ -16,6 +16,7 @@
 //! остановка — отдельный процесс `aurora-guardian` (ADR-0005, PHASE-03).
 
 use std::future::Future;
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
@@ -30,6 +31,7 @@ use crate::event::{
 };
 use crate::lifecycle::SystemState;
 use crate::manifest::ComponentManifest;
+use crate::state::{StateManager, StateView};
 
 /// Идентификатор, от имени которого ядро публикует события. Зарезервирован.
 pub const CORE_SOURCE_ID: &str = "core";
@@ -58,6 +60,8 @@ struct Managed {
     /// свои зависимости после добавления.
     manifest: ComponentManifest,
     state: ComponentState,
+    /// Каждый переход сразу отражается в общем снимке состояния.
+    states: Arc<StateManager>,
 }
 
 impl Managed {
@@ -75,6 +79,7 @@ impl Managed {
         }
         debug!(component = %self.id(), from = ?self.state, to = ?to, "переход состояния компонента");
         self.state = to;
+        self.states.set_component(self.manifest.id(), to);
         Ok(())
     }
 
@@ -138,6 +143,7 @@ pub struct Launcher {
     operation_timeout: Duration,
     bus: EventBus,
     publisher: EventPublisher,
+    states: Arc<StateManager>,
 }
 
 impl Launcher {
@@ -152,6 +158,7 @@ impl Launcher {
             operation_timeout,
             bus,
             publisher,
+            states: Arc::new(StateManager::new()),
         }
     }
 
@@ -193,10 +200,13 @@ impl Launcher {
                 "dependencies": dependencies,
             }),
         );
+        self.states
+            .add_component(manifest.id().clone(), manifest.version());
         self.components.push(Managed {
             component,
             manifest,
             state: ComponentState::Registered,
+            states: Arc::clone(&self.states),
         });
         Ok(())
     }
@@ -205,6 +215,12 @@ impl Launcher {
     /// (журналы, административные инструменты, тесты).
     pub fn subscribe(&self, subscriber: ComponentId, filter: EventFilter) -> Subscription {
         self.bus.subscribe(subscriber, filter)
+    }
+
+    /// Доступ к снимку состояния системы только на чтение; действует и во
+    /// время `run`, когда сам `Launcher` занят.
+    pub fn state_view(&self) -> StateView {
+        self.states.view()
     }
 
     /// Текущее состояние системы.
@@ -338,6 +354,7 @@ impl Launcher {
         }
         info!(from = ?self.state, to = ?to, "переход состояния системы");
         self.state = to;
+        self.states.set_system(to);
         Ok(())
     }
 
@@ -369,8 +386,11 @@ impl Launcher {
 
         for managed in &mut self.components {
             managed.transition(ComponentState::Initializing)?;
-            let context =
-                ComponentContext::new(self.bus.publisher(managed.id().clone()), self.bus.clone());
+            let context = ComponentContext::new(
+                self.bus.publisher(managed.id().clone()),
+                self.bus.clone(),
+                self.states.view(),
+            );
             if let Err(e) = managed
                 .invoke(Operation::Initialize(context), timeout)
                 .await
@@ -1011,5 +1031,70 @@ mod tests {
         let event = sub.try_recv().unwrap().unwrap();
         assert_eq!(event.event_type().as_str(), "memory.ready");
         assert_eq!(event.source(), &id("memory"));
+    }
+
+    #[tokio::test]
+    async fn state_is_observable_while_running() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT, 64);
+        launcher
+            .add(TestComponent::boxed("api", &journal).depending_on(&["storage"]))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("storage", &journal))
+            .unwrap();
+        let view = launcher.state_view();
+
+        let initial = view.snapshot();
+        assert_eq!(initial.system, SystemState::Uninitialized);
+        let ids: Vec<&str> = initial.components.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, ["api", "storage"], "порядок регистрации");
+
+        let observer = view.clone();
+        launcher
+            .run(async move {
+                // Во время работы снимок доступен, хотя `Launcher` занят.
+                let snap = observer.snapshot();
+                assert_eq!(snap.system, SystemState::Running);
+                assert_eq!(snap.in_state(ComponentState::Active).count(), 2);
+            })
+            .await
+            .unwrap();
+
+        let last = view.snapshot();
+        assert_eq!(last.system, SystemState::Stopped);
+        assert!(
+            last.components
+                .iter()
+                .all(|c| c.state == ComponentState::Stopped)
+        );
+        assert_eq!(
+            last.component(&id("api")).unwrap().version,
+            Version::new(0, 1, 0)
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_component_is_visible_in_snapshot() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT, 64);
+        launcher
+            .add(TestComponent::boxed("storage", &journal).failing_on("start"))
+            .unwrap();
+        let view = launcher.state_view();
+
+        launcher.run(async {}).await.unwrap_err();
+
+        let snap = view.snapshot();
+        assert_eq!(snap.system, SystemState::Failed);
+        assert_eq!(
+            snap.component(&id("storage")).unwrap().state,
+            ComponentState::Failed
+        );
+        // Снимок согласован с тем, что знает сам Launcher.
+        assert_eq!(
+            launcher.component_state(&id("storage")),
+            Some(ComponentState::Failed)
+        );
     }
 }
