@@ -53,6 +53,7 @@ version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
  "aurora-identity",
+ "aurora-personality",
  "aurora-secret",
  "aurora-storage",
  "serde",
@@ -74,6 +75,7 @@ dependencies = [
  "aurora-audit-chain",
  "aurora-identity",
  "aurora-owner-auth",
+ "aurora-personality",
  "aurora-secret",
  "aurora-storage",
  "serde",
@@ -133,6 +135,20 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+ "uuid",
+]
+
+[[package]]
+name = "aurora-personality"
+version = "0.0.1"
+dependencies = [
+ "aurora-identity",
+ "aurora-storage",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "thiserror",
+ "tokio",
  "uuid",
 ]
 

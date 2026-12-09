@@ -1,14 +1,17 @@
-//! Компоненты `storage` и `identity` в составе ядра на настоящем PostgreSQL
-//! (`STORAGE_V1.md` §9, §11; `IDENTITY_V1.md` §6, §9). Без `AURORA_TEST_DATABASE_URL` пропускаются.
+//! Компоненты `storage`, `identity` и `personality` в составе ядра на настоящем PostgreSQL
+//! (`STORAGE_V1.md` §9, §11; `IDENTITY_V1.md` §6, §9; `PERSONALITY_V1.md` §5, §7).
+//! Без `AURORA_TEST_DATABASE_URL` пропускаются.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::Duration;
 
 use aurora_core::identity::IdentityComponent;
+use aurora_core::personality::PersonalityComponent;
 use aurora_core::secret::Secret;
 use aurora_core::storage::{StorageComponent, StorageSettings};
 use aurora_core::{ErrorCategory, Launcher, LauncherSettings, RestartPolicy};
 use aurora_identity::IdentitySigningKey;
+use aurora_personality::InitialProfile;
 use aurora_storage::roles::Role;
 use aurora_storage::system::{InstanceEnvironment, NodeName};
 use aurora_storage::testing::TestDatabase;
@@ -45,7 +48,7 @@ fn settings(db: &TestDatabase) -> StorageSettings {
     )
 }
 
-/// Ядро с компонентами `storage` и `identity`, как в `main.rs`.
+/// Ядро с компонентами `storage`, `identity` и `personality`, как в `main.rs`.
 fn system(db: &TestDatabase, password: String, key: IdentitySigningKey) -> Launcher {
     let mut launcher = launcher();
     let storage = StorageComponent::new(settings(db), Secret::new(password)).unwrap();
@@ -56,7 +59,9 @@ fn system(db: &TestDatabase, password: String, key: IdentitySigningKey) -> Launc
         NodeName::new("test-node").unwrap(),
     )
     .unwrap();
-    // Сначала `identity`: порядок запуска задают зависимости, а не порядок добавления.
+    let personality = PersonalityComponent::new(storage.handle()).unwrap();
+    // Сначала `personality` и `identity`: порядок запуска задают зависимости, а не порядок добавления.
+    launcher.add(Box::new(personality)).unwrap();
     launcher.add(Box::new(identity)).unwrap();
     launcher.add(Box::new(storage)).unwrap();
     launcher
@@ -83,8 +88,19 @@ fn no_start_expected() -> tokio::time::Sleep {
     tokio::time::sleep(Duration::from_secs(15))
 }
 
-/// Идентичность, созданная «владельцем»; возвращает её идентификатор и ключ.
+/// Идентичность и начальный профиль личности, созданные «владельцем»; возвращает идентификатор и ключ.
 async fn create_identity(db: &TestDatabase) -> (Uuid, IdentitySigningKey) {
+    let (aurora_id, key) = create_identity_only(db).await;
+    let app = db.connect_as(Role::App).await;
+    aurora_personality::create(&app, &key, InitialProfile::builtin().unwrap(), None)
+        .await
+        .unwrap();
+    app.close().await;
+    (aurora_id, key)
+}
+
+/// Только идентичность, без личности.
+async fn create_identity_only(db: &TestDatabase) -> (Uuid, IdentitySigningKey) {
     let key = IdentitySigningKey::generate().unwrap();
     let app = db.connect_as(Role::App).await;
     let identity = aurora_identity::create(&app, &key, None).await.unwrap();
@@ -238,5 +254,56 @@ async fn wrong_password_is_a_permission_error() {
     .unwrap_err();
     assert_eq!(error.category(), ErrorCategory::Permission, "{error}");
     assert!(!error.to_string().contains("not-the-password-1234"));
+    db.drop_database().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn core_never_creates_personality() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let password = db.role_password().await;
+    let (_, key) = create_identity_only(&db).await;
+    let error = system(&db, password, key)
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Configuration, "{error}");
+    assert_eq!(error.exit_code(), 78);
+    assert!(
+        error.to_string().contains("aurora personality init"),
+        "{error}"
+    );
+    assert!(instances(&db).await.is_empty());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM personality.events")
+        .fetch_one(&admin_pool(&db).await)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    db.drop_database().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn tampered_personality_stops_the_core() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let password = db.role_password().await;
+    let (_, key) = create_identity(&db).await;
+    // Администратор базы делает Аврору «вспыльчивой»: подмена обнаруживается при запуске.
+    sqlx::query(
+        "UPDATE personality.events SET payload = convert_to(replace(convert_from(payload, 'UTF8'), \
+         '\"strength\":25', '\"strength\":90'), 'UTF8')",
+    )
+    .execute(&admin_pool(&db).await)
+    .await
+    .unwrap();
+    let error = system(&db, password, key)
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Critical, "{error}");
+    assert_eq!(error.exit_code(), 70);
+    assert!(instances(&db).await.is_empty());
     db.drop_database().await;
 }

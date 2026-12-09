@@ -13,6 +13,6 @@ pub mod ops;
 pub mod verify;
 
 pub use event::Reason;
-pub use key::{IdentityPublicKey, IdentitySigningKey, KeyError};
+pub use key::{IdentityPublicKey, IdentitySigningKey, KeyError, SignaturePurpose};
 pub use ops::{IdentityError, OFFICIAL_NAME, create, load, rotate_key};
 pub use verify::{HistoryHead, IntegrityError, KeyMismatch, VerifiedIdentity, verify};

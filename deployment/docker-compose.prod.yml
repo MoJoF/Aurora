@@ -126,6 +126,28 @@ services:
       - no-new-privileges:true
     command: ["show"]
 
+  # Команды владельца для личности (PERSONALITY_V1.md §9): те же права, что у identity-admin.
+  #   docker compose -f deployment/docker-compose.prod.yml --profile tools run --rm personality-admin <команда>
+  # Изменение передаётся через stdin: ... run --rm -T personality-admin change - --reason "<основание>" < файл
+  personality-admin:
+    profiles: [tools]
+    image: aurora:prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "10001"
+    entrypoint: ["/usr/local/bin/aurora", "personality"]
+    environment:
+      AURORA_ENV: production
+      AURORA_CONFIG_DIR: /etc/aurora/configs
+      AURORA_DB_PASSWORD_FILE: /run/secrets/db_app_password
+      AURORA_IDENTITY_KEY_FILE: /run/secrets/identity_key
+    secrets: [db_app_password, identity_key]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["show"]
+
 secrets:
   db_admin_password:
     file: ./secrets/db_admin_password

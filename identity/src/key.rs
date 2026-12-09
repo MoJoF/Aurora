@@ -11,6 +11,29 @@ use ed25519_dalek::{Signature, Signer as _, SigningKey, VerifyingKey};
 /// Заголовок файла закрытого ключа (формат версии 1).
 const SECRET_FILE_TAG: &str = "aurora-identity-secret-key-v1";
 
+/// Назначение подписи ключом Авроры для других областей её данных.
+///
+/// Каждое назначение подписывает сообщение со своим префиксом, поэтому подпись одной области нельзя выдать
+/// за подпись другой. События истории идентичности сюда не входят: их подписывает только этот крейт.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SignaturePurpose {
+    /// События истории личности (`PERSONALITY_V1.md` §4).
+    PersonalityEvent,
+}
+
+impl SignaturePurpose {
+    fn domain(self) -> &'static [u8] {
+        match self {
+            Self::PersonalityEvent => b"aurora-personality-event-v1\n",
+        }
+    }
+
+    fn message(self, payload: &[u8]) -> Vec<u8> {
+        [self.domain(), payload].concat()
+    }
+}
+
 /// Ошибка работы с ключом.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum KeyError {
@@ -47,6 +70,16 @@ impl IdentitySigningKey {
 
     pub(crate) fn sign(&self, message: &[u8]) -> [u8; Signature::BYTE_SIZE] {
         self.0.sign(message).to_bytes()
+    }
+
+    /// Подписывает `payload` для назначения `purpose`.
+    #[must_use]
+    pub fn sign_for(
+        &self,
+        purpose: SignaturePurpose,
+        payload: &[u8],
+    ) -> [u8; Signature::BYTE_SIZE] {
+        self.sign(&purpose.message(payload))
     }
 
     /// Текст файла закрытого ключа: `<тег> <base64>`. Это секрет: не выводить в журналы.
@@ -127,6 +160,12 @@ impl IdentityPublicKey {
             .verify_strict(message, &Signature::from_bytes(&bytes))
             .is_ok()
     }
+
+    /// Проверяет подпись `payload`, сделанную для назначения `purpose`.
+    #[must_use]
+    pub fn verify_for(&self, purpose: SignaturePurpose, payload: &[u8], signature: &[u8]) -> bool {
+        self.verify(&purpose.message(payload), signature)
+    }
 }
 
 impl fmt::Debug for IdentityPublicKey {
@@ -180,6 +219,21 @@ mod tests {
         assert!(!key.public_key().verify(b"messagE", &signature));
         assert!(!other.public_key().verify(b"message", &signature));
         assert!(!key.public_key().verify(b"message", &signature[..63]));
+    }
+
+    #[test]
+    fn purpose_signatures_are_separated_from_identity_events() {
+        let key = IdentitySigningKey::generate().unwrap();
+        let public = key.public_key();
+        let purpose = SignaturePurpose::PersonalityEvent;
+        let signature = key.sign_for(purpose, b"{}");
+        assert!(public.verify_for(purpose, b"{}", &signature));
+        assert!(!public.verify_for(purpose, b"{ }", &signature));
+        // Подпись другой области не подходит к событию идентичности и наоборот.
+        let identity_message = crate::event::signed_message(b"{}");
+        assert!(!public.verify(&identity_message, &signature));
+        let identity_signature = key.sign(&identity_message);
+        assert!(!public.verify_for(purpose, b"{}", &identity_signature));
     }
 
     #[test]

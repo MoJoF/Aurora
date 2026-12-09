@@ -4,6 +4,8 @@
 //! - [`schema`] — встроенные миграции и сверка версии схемы;
 //! - [`system`] — Data Access Layer области `system`;
 //! - [`identity`] — Data Access Layer области `identity` (байты истории; проверка — `aurora-identity`);
+//! - [`personality`] — Data Access Layer области `personality` (байты истории; проверка и правила —
+//!   `aurora-personality`);
 //! - [`roles`] — роли базы и назначение паролей;
 //! - [`StorageError`] — классификация ошибок хранения.
 //!
@@ -13,6 +15,7 @@
 pub mod database;
 pub mod error;
 pub mod identity;
+pub mod personality;
 pub mod roles;
 pub mod schema;
 pub mod system;

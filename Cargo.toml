@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["core", "owner-auth", "audit-chain", "guardian", "admin", "secret", "storage", "identity", "backup"]
+members = ["core", "owner-auth", "audit-chain", "guardian", "admin", "secret", "storage", "identity", "personality", "backup"]
 
 [workspace.package]
 version = "0.0.1"

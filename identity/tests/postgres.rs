@@ -69,6 +69,23 @@ async fn key_rotation_keeps_aurora_id_and_retires_the_old_key() {
     assert_eq!(rotated.created_at_ms, created.created_at_ms);
     assert_eq!((rotated.identity_version, rotated.key_version()), (2, 2));
     assert!(rotated.check_key(&second).is_ok());
+    // Версии ключей и время их действия — для проверки подписей других областей (личности).
+    assert_eq!(rotated.key(1), Some(&first.public_key()));
+    assert_eq!(rotated.key(2), Some(&second.public_key()));
+    assert_eq!((rotated.key(0), rotated.key(3)), (None, None));
+    assert_eq!(rotated.key_retired_at_ms(1), Some(rotated.last_event_at_ms));
+    assert_eq!(
+        (rotated.key_retired_at_ms(0), rotated.key_retired_at_ms(2)),
+        (None, None)
+    );
+    assert_eq!(
+        (
+            rotated.key_introduced_at_ms(1),
+            rotated.key_introduced_at_ms(2)
+        ),
+        (Some(created.created_at_ms), Some(rotated.last_event_at_ms))
+    );
+    assert_eq!(rotated.key_introduced_at_ms(3), None);
     assert_eq!(
         rotated.check_key(&first),
         Err(KeyMismatch::Outdated {

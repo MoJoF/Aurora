@@ -24,14 +24,15 @@ COPY admin/Cargo.toml admin/Cargo.toml
 COPY secret/Cargo.toml secret/Cargo.toml
 COPY storage/Cargo.toml storage/Cargo.toml
 COPY identity/Cargo.toml identity/Cargo.toml
+COPY personality/Cargo.toml personality/Cargo.toml
 COPY backup/Cargo.toml backup/Cargo.toml
 # Миграции встраиваются в двоичные файлы при компиляции.
 COPY storage/migrations storage/migrations
-RUN for crate in core owner-auth audit-chain guardian admin secret storage identity backup; do \
+RUN for crate in core owner-auth audit-chain guardian admin secret storage identity personality backup; do \
       mkdir -p $crate/src && echo 'fn main() {}' > $crate/src/main.rs && touch $crate/src/lib.rs; \
     done \
  && cargo build --release --locked -p aurora-core -p aurora-guardian -p aurora-backup \
- && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src identity/src backup/src
+ && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src identity/src personality/src backup/src
 
 COPY core/src core/src
 COPY owner-auth/src owner-auth/src
@@ -41,9 +42,12 @@ COPY admin/src admin/src
 COPY secret/src secret/src
 COPY storage/src storage/src
 COPY identity/src identity/src
+COPY personality/src personality/src
+# Начальный профиль личности встраивается в ядро при компиляции (PERSONALITY_V1.md §3).
+COPY personality/profiles personality/profiles
 COPY backup/src backup/src
 # Обновляем время изменения, чтобы cargo пересобрал крейты после заглушек.
-RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src identity/src backup/src -name '*.rs' -exec touch {} + \
+RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src identity/src personality/src backup/src -name '*.rs' -exec touch {} + \
  && cargo build --release --locked -p aurora-core -p aurora-guardian -p aurora-backup
 
 # ---- Резервирование (STORAGE_V1.md §6, ADR-0013) ----

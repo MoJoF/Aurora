@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aurora_secret::{Secret, SecretError};
+use aurora_storage::personality::Stored;
 use aurora_storage::roles::{self, Role};
 use aurora_storage::{Database, StorageError, schema};
 use sha2::{Digest as _, Sha256};
@@ -16,7 +17,8 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::catalog::{
-    self, BackupKind, COPIES_DIR, Catalog, CatalogLock, Event, IdentityMark, Verification,
+    self, BackupKind, COPIES_DIR, Catalog, CatalogLock, Event, IdentityMark, PersonalityMark,
+    Verification,
 };
 use crate::pg::{self, Endpoint, IsolatedInstance, PgError, Tools};
 use crate::settings::{self, Settings};
@@ -251,6 +253,7 @@ impl Backup {
         let row_counts = pg::table_counts(&mut tx).await?;
         let schema_version = pg::schema_version(&mut tx).await?;
         let identity = identity_mark(&mut tx).await?;
+        let personality = personality_mark(&mut tx, identity.as_ref()).await?;
         let dumped = self.tools.dump(&endpoint, &snapshot, &partial).await;
         tx.commit().await?;
         conn.close().await?;
@@ -273,6 +276,7 @@ impl Backup {
             program_version: env!("CARGO_PKG_VERSION").to_owned(),
             row_counts,
             identity: identity.clone(),
+            personality: personality.clone(),
             at_unix: now_unix(),
         })?;
         info!(
@@ -281,6 +285,7 @@ impl Backup {
             size_bytes,
             schema_version,
             aurora_id = ?identity.as_ref().map(|m| m.aurora_id),
+            profile_version = ?personality.as_ref().map(|m| m.head_seq),
             "копия создана"
         );
         Ok(id)
@@ -451,8 +456,10 @@ impl Backup {
         // Данные с другим идентификатором не смешиваются (IDENTITY_V1.md §7, IDENTITY.md §16).
         let mut working = PgConnection::connect_with(&endpoint.options()).await?;
         let current = identity_mark(&mut working).await?;
+        let current_personality = personality_mark(&mut working, current.as_ref()).await?;
         working.close().await?;
         check_restore_identity(current.as_ref(), copy.identity.as_ref())?;
+        warn_personality_rollback(current_personality.as_ref(), copy.personality.as_ref());
 
         let maintenance = endpoint.with_database("postgres");
         let mut admin = PgConnection::connect_with(&maintenance.options()).await?;
@@ -749,7 +756,93 @@ async fn compare_restored(
     if let Err(reason) = compare_counts(&copy.row_counts, &counts) {
         return Ok(Err(reason));
     }
-    check_restored_identity(conn, copy.identity.as_ref()).await
+    let identity = match check_restored_identity(conn, copy.identity.as_ref()).await? {
+        Ok(identity) => identity,
+        Err(reason) => return Ok(Err(reason)),
+    };
+    check_restored_personality(conn, identity.as_ref(), copy.personality.as_ref()).await
+}
+
+/// Отметка личности в базе: последнее событие истории. `None` — личности нет (или нет идентичности).
+async fn personality_mark(
+    conn: &mut PgConnection,
+    identity: Option<&IdentityMark>,
+) -> Result<Option<PersonalityMark>, OpError> {
+    let Some(identity) = identity else {
+        return Ok(None);
+    };
+    Ok(
+        match aurora_storage::personality::read_all(conn, identity.aurora_id).await? {
+            Stored::Present(Some(head), _) => Some(PersonalityMark {
+                head_seq: head.head_seq,
+                head_hash: aurora_identity::event::hex(&head.head_hash),
+            }),
+            // История без вершины — нарушение; копия всё равно создаётся, проверка её отклонит.
+            Stored::Present(None, _) | Stored::Empty | Stored::NoSchema => None,
+        },
+    )
+}
+
+/// Проверка личности в восстановленной копии (`PERSONALITY_V1.md` §10): полная проверка истории (ключами
+/// проверенной идентичности копии) и совпадение с отметкой каталога.
+async fn check_restored_personality(
+    conn: &mut PgConnection,
+    identity: Option<&aurora_identity::VerifiedIdentity>,
+    expected: Option<&PersonalityMark>,
+) -> Result<Result<(), String>, OpError> {
+    let Some(identity) = identity else {
+        return Ok(match expected {
+            None => Ok(()),
+            Some(_) => Err("в копии нет идентичности, а личность отмечена в каталоге".into()),
+        });
+    };
+    let stored = aurora_storage::personality::read_all(conn, identity.aurora_id).await?;
+    let (head, events) = match stored {
+        Stored::NoSchema | Stored::Empty => (None, Vec::new()),
+        Stored::Present(head, events) => (head, events),
+    };
+    Ok(
+        match (
+            expected,
+            aurora_personality::verify(identity, head.as_ref(), &events),
+        ) {
+            (_, Err(e)) => Err(format!("личность в копии не прошла проверку: {e}")),
+            (None, Ok(None)) => Ok(()),
+            (None, Ok(Some(_))) => Err("в копии есть личность, не отмеченная в каталоге".into()),
+            (Some(_), Ok(None)) => Err("в копии нет личности, отмеченной в каталоге".into()),
+            (Some(mark), Ok(Some(personality))) => {
+                let actual = PersonalityMark {
+                    head_seq: personality.head.seq,
+                    head_hash: aurora_identity::event::hex(&personality.head.hash),
+                };
+                if &actual == mark {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "личность в копии не совпадает с каталогом: {actual:?} вместо {mark:?}"
+                    ))
+                }
+            }
+        },
+    )
+}
+
+/// Восстановление копии с более короткой историей личности возвращает личность к прежней версии
+/// (`PERSONALITY_V1.md` §10): это допустимо по решению владельца и отражается в журнале.
+fn warn_personality_rollback(current: Option<&PersonalityMark>, copy: Option<&PersonalityMark>) {
+    match (current, copy) {
+        (Some(current), Some(copy)) if copy.head_seq < current.head_seq => warn!(
+            copy_profile_version = copy.head_seq,
+            current_profile_version = current.head_seq,
+            "личность вернётся к более ранней версии профиля; прежняя база сохраняется"
+        ),
+        (Some(current), None) => warn!(
+            current_profile_version = current.head_seq,
+            "в копии нет личности: после восстановления её нужно будет создать заново; прежняя база \
+             сохраняется"
+        ),
+        _ => {}
+    }
 }
 
 /// Отметка идентичности в базе: `aurora_id` и последнее событие истории. `None` — идентичности нет.
@@ -765,13 +858,14 @@ async fn identity_mark(conn: &mut PgConnection) -> Result<Option<IdentityMark>, 
 
 /// Проверка идентичности в восстановленной копии (`IDENTITY_V1.md` §7): полная проверка истории и
 /// совпадение с отметкой каталога, сделанной в момент создания копии.
+/// Возвращает проверенную идентичность копии (`None` — её нет и не ожидалось).
 async fn check_restored_identity(
     conn: &mut PgConnection,
     expected: Option<&IdentityMark>,
-) -> Result<Result<(), String>, OpError> {
+) -> Result<Result<Option<aurora_identity::VerifiedIdentity>, String>, OpError> {
     let restored = aurora_storage::identity::read_all(conn).await?;
     Ok(match (expected, restored) {
-        (None, None) => Ok(()),
+        (None, None) => Ok(None),
         (None, Some(_)) => Err("в копии есть идентичность, не отмеченная в каталоге".into()),
         (Some(_), None) => Err("в копии нет идентичности, отмеченной в каталоге".into()),
         (Some(mark), Some((record, events))) => match aurora_identity::verify(&record, &events) {
@@ -783,7 +877,7 @@ async fn check_restored_identity(
                     head_hash: aurora_identity::event::hex(&identity.head.hash),
                 };
                 if &actual == mark {
-                    Ok(())
+                    Ok(Some(identity))
                 } else {
                     Err(format!(
                         "идентичность в копии не совпадает с каталогом: {actual:?} вместо {mark:?}"

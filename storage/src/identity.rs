@@ -99,15 +99,21 @@ fn event_from_row(row: EventRow) -> EventRecord {
 }
 
 fn validate_event(event: &EventRecord) -> Result<(), StorageError> {
-    let invalid = |m: &str| {
-        Err(StorageError::Validation(format!(
-            "событие идентичности: {m}"
-        )))
-    };
+    validate_event_shape(event, MAX_PAYLOAD_LEN, "событие идентичности")
+}
+
+/// Проверка формы подписанного события: номер, размер нагрузки, длины хеша и подписи, вид типа.
+/// Общая для областей с подписанной историей (`identity`, `personality`).
+pub(crate) fn validate_event_shape(
+    event: &EventRecord,
+    max_payload_len: usize,
+    label: &str,
+) -> Result<(), StorageError> {
+    let invalid = |m: &str| Err(StorageError::Validation(format!("{label}: {m}")));
     if event.seq < 1 {
         return invalid("номер меньше 1");
     }
-    if event.payload.is_empty() || event.payload.len() > MAX_PAYLOAD_LEN {
+    if event.payload.is_empty() || event.payload.len() > max_payload_len {
         return invalid("размер нагрузки вне допустимого");
     }
     if event.hash.len() != HASH_LEN {
