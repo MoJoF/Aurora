@@ -5,6 +5,8 @@
 //! остановки → штатная остановка.
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
+//!
+//! `aurora identity …` — команды владельца для идентичности (`identity_admin`), а не запуск ядра.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,6 +15,8 @@ use aurora_core::admin::{self, AdminService};
 use aurora_core::config::{
     self, ConfigError, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT,
 };
+use aurora_core::identity::{self, IdentityComponent};
+use aurora_core::identity_admin;
 use aurora_core::secret;
 use aurora_core::security::audit;
 use aurora_core::storage::{self, StorageComponent, StorageSettings};
@@ -20,9 +24,14 @@ use aurora_core::{
     COMPONENT_NAME, CoreConfig, CoreError, Environment, Launcher, LauncherSettings,
     PermissionManager, VERSION, logging,
 };
+use aurora_identity::IdentitySigningKey;
 use tracing::{error, info};
 
 fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("identity") {
+        return identity_command(&args[1..]);
+    }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -79,22 +88,70 @@ fn run() -> Result<(), CoreError> {
     result
 }
 
-/// Добавляет компонент хранения, если база включена. Пароль — только из секрета (`STORAGE_V1.md` §9).
+/// Команды владельца `aurora identity …` (`IDENTITY_V1.md` §11): JSON в stdout, ошибка в stderr.
+fn identity_command(args: &[String]) -> ExitCode {
+    let result = identity_admin::parse(args).and_then(|command| {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|e| identity_admin::CliError::Other(e.to_string()))?;
+        let env = |name: &str| std::env::var(name).ok();
+        runtime.block_on(identity_admin::execute(command, &env))
+    });
+    match result {
+        Ok(output) => {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&output).unwrap_or_else(|_| output.to_string())
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("aurora identity: {e}");
+            ExitCode::from(e.exit_code())
+        }
+    }
+}
+
+fn component_id(id: &'static str) -> aurora_core::ComponentId {
+    aurora_core::ComponentId::new(id)
+        .unwrap_or_else(|_| unreachable!("идентификатор-константа корректен"))
+}
+
+/// Добавляет компоненты хранения и идентичности, если база включена. Пароль и ключ Авроры — только из
+/// секретов (`STORAGE_V1.md` §9, `IDENTITY_V1.md` §4).
 fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreError> {
     let node = std::env::var(admin::ENV_NODE).unwrap_or_else(|_| storage::DEFAULT_NODE.to_owned());
     let Some(settings) = StorageSettings::from_config(config, &node)? else {
-        info!("база данных отключена (database.enabled = false)");
+        info!("база данных отключена (database.enabled = false): идентичность не проверяется");
         return Ok(());
     };
-    let password = secret::load(storage::ENV_DB_PASSWORD, |name| std::env::var(name).ok())?;
-    let component =
+    let env = |name: &str| std::env::var(name).ok();
+    let password = secret::load(storage::ENV_DB_PASSWORD, env)?;
+    let key_secret = secret::load(identity::ENV_IDENTITY_KEY, env)?;
+    let key = IdentitySigningKey::from_secret_file(key_secret.expose()).map_err(|e| {
+        CoreError::Config(ConfigError::Invalid {
+            field: identity::ENV_IDENTITY_KEY,
+            reason: e.to_string(),
+        })
+    })?;
+    let (environment, node) = (settings.environment(), settings.node().clone());
+    let storage =
         StorageComponent::new(settings, password).map_err(|source| CoreError::Component {
-            component: aurora_core::ComponentId::new(storage::COMPONENT_ID)
-                .unwrap_or_else(|_| unreachable!("идентификатор-константа корректен")),
+            component: component_id(storage::COMPONENT_ID),
             operation: "create",
             source,
         })?;
-    launcher.add(Box::new(component))
+    let identity =
+        IdentityComponent::new(key, storage.handle(), environment, node).map_err(|source| {
+            CoreError::Component {
+                component: component_id(identity::COMPONENT_ID),
+                operation: "create",
+                source,
+            }
+        })?;
+    launcher.add(Box::new(storage))?;
+    launcher.add(Box::new(identity))
 }
 
 /// Открывает административный канал подписанных команд владельца.
