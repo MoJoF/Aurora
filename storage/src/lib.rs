@@ -8,6 +8,7 @@
 //!   `aurora-personality`);
 //! - [`memory`] — Data Access Layer области `memory` (история, воспоминания, связи, поиск; проверка и
 //!   правила — `aurora-memory`);
+//! - [`intelligence`] — журнал обращений к моделям (без текста запросов и ответов);
 //! - [`roles`] — роли базы и назначение паролей;
 //! - [`StorageError`] — классификация ошибок хранения.
 //!
@@ -17,6 +18,7 @@
 pub mod database;
 pub mod error;
 pub mod identity;
+pub mod intelligence;
 pub mod memory;
 pub mod personality;
 pub mod roles;

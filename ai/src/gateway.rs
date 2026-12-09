@@ -72,6 +72,8 @@ pub struct Attempt {
 pub struct Completion {
     /// Модель реестра, давшая ответ.
     pub model_id: String,
+    /// Её сведения из реестра (цены, имя у поставщика) — для журнала и стоимости.
+    pub model: ModelSpec,
     pub response: ModelResponse,
     /// Запрос, фактически отправленный модели (для `--show-context`).
     pub sent: Prepared,
@@ -107,6 +109,8 @@ pub struct GatewayError {
     pub kind: FailureKind,
     pub attempts: Vec<Attempt>,
     pub skipped: Vec<Skipped>,
+    /// Сколько личных воспоминаний было исключено в последнем собранном запросе.
+    pub excluded_personal: usize,
 }
 
 fn describe(kind: &FailureKind, skipped: &[Skipped]) -> String {
@@ -229,12 +233,15 @@ impl Gateway {
                 kind,
                 attempts,
                 skipped,
+                excluded_personal: 0,
             });
         }
         let mut last_error = None;
+        let mut excluded_personal = 0;
         for slot in candidates {
             let spec = &slot.model.spec;
             let mut prepared = prepare(spec);
+            excluded_personal = prepared.excluded_personal;
             apply_defaults(&mut prepared.request, spec);
             if let Some(reason) = unsuitable(&prepared, spec) {
                 tracing::info!(model = %spec.id, ?reason, "модель пропущена");
@@ -262,6 +269,7 @@ impl Gateway {
                 Ok(response) => {
                     return Ok(Completion {
                         model_id: spec.id.clone(),
+                        model: spec.clone(),
                         response,
                         sent: prepared,
                         attempts,
@@ -282,6 +290,7 @@ impl Gateway {
             kind,
             attempts,
             skipped,
+            excluded_personal,
         })
     }
 

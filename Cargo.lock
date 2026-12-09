@@ -48,6 +48,7 @@ dependencies = [
  "aurora-memory",
  "aurora-personality",
  "aurora-secret",
+ "aurora-storage",
  "getrandom 0.4.4",
  "reqwest",
  "serde",

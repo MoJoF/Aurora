@@ -7,6 +7,7 @@ use sqlx::{PgConnection, Postgres};
 
 use crate::error::StorageError;
 use crate::identity::Identities;
+use crate::intelligence::Requests;
 use crate::memory::Memories;
 use crate::personality::Personalities;
 use crate::system::Instances;
@@ -196,6 +197,11 @@ impl Transaction {
     /// Репозиторий памяти в рамках этой транзакции.
     pub fn memory(&mut self) -> Memories<'_> {
         Memories::new(self.connection())
+    }
+
+    /// Журнал обращений к моделям в рамках этой транзакции.
+    pub fn intelligence(&mut self) -> Requests<'_> {
+        Requests::new(self.connection())
     }
 
     pub(crate) fn connection(&mut self) -> &mut PgConnection {

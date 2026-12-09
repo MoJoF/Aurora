@@ -118,6 +118,18 @@ pub struct Prices {
     pub output_micro_per_mtok: u64,
 }
 
+impl Prices {
+    /// Стоимость обращения в миллионных долях единицы валюты, с округлением вверх (оценка сверху,
+    /// `AI_GATEWAY_V1.md` §10). Токены рассуждения входят в выходные.
+    #[must_use]
+    pub fn cost_micro(&self, usage: &crate::provider::Usage) -> u64 {
+        let total = u128::from(usage.input_cached) * u128::from(self.input_cached_micro_per_mtok)
+            + u128::from(usage.input_uncached) * u128::from(self.input_micro_per_mtok)
+            + u128::from(usage.output) * u128::from(self.output_micro_per_mtok);
+        u64::try_from(total.div_ceil(1_000_000)).unwrap_or(u64::MAX)
+    }
+}
+
 /// Проверенные сведения о модели, нужные маршрутизации, сборке запроса и учёту расходов.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelSpec {
@@ -597,5 +609,48 @@ price_output_per_mtok = "0"
         let error = registry.connect(|_| None).unwrap_err().to_string();
         assert!(error.contains("deepseek-flash"), "{error}");
         assert!(error.contains("AURORA_DEEPSEEK_API_KEY"), "{error}");
+    }
+}
+
+#[cfg(test)]
+mod cost_tests {
+    use super::*;
+    use crate::provider::Usage;
+
+    fn deepseek() -> Prices {
+        Prices {
+            currency: "USD".into(),
+            input_micro_per_mtok: 300_000,
+            input_cached_micro_per_mtok: 6_000,
+            output_micro_per_mtok: 1_200_000,
+        }
+    }
+
+    #[test]
+    fn cost_is_exact_and_rounded_up() {
+        let usage = Usage {
+            input_cached: 1_000_000,
+            input_uncached: 1_000_000,
+            output: 1_000_000,
+            reasoning: 0,
+        };
+        // 0,006 + 0,30 + 1,20 = 1,506 $.
+        assert_eq!(deepseek().cost_micro(&usage), 1_506_000);
+        let small = Usage {
+            input_cached: 0,
+            input_uncached: 1,
+            output: 0,
+            reasoning: 0,
+        };
+        // 0,3 миллионной — округляется вверх до 1.
+        assert_eq!(deepseek().cost_micro(&small), 1);
+        assert_eq!(deepseek().cost_micro(&Usage::default()), 0);
+        let huge = Usage {
+            input_cached: u64::MAX,
+            input_uncached: u64::MAX,
+            output: u64::MAX,
+            reasoning: 0,
+        };
+        assert_eq!(deepseek().cost_micro(&huge), u64::MAX);
     }
 }
