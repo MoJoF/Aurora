@@ -163,32 +163,97 @@
 | Memory Module (`aurora-memory`, компонент `memory`) | IN_PROGRESS | Воспоминания трёх видов, связи, подписанная история, правила, полная проверка, поиск, противоречия, стирание владельцем, рабочая память, сборка контекста, команды владельца. Автоматического запоминания и консолидации, поиска по смыслу, процедурной, эмоциональной и проспективной памяти нет (`MEMORY_V1.md` §13) |
 | aurora-backup | IN_PROGRESS | Копии, проверка, политика хранения, восстановление, миграции. Внешнее хранилище и шифрование — TASK-0049 |
 | Интеллектуальный слой (`aurora-ai`, компонент `ai`) | IN_PROGRESS | Единый интерфейс модели, OpenAI-совместимый адаптер (DeepSeek), реестр `[ai]`, Single + Fallback, Circuit Breaker, сборка запроса из идентичности, личности и памяти без личных воспоминаний, формальная оценка ответа, журнал обращений и расходов, команды `aurora ai ask/models/usage`. Потоковой передачи, запоминания разговоров, лимитов расходов, других стратегий маршрутизации нет (`AI_GATEWAY_V1.md` §12) |
+| Канал общения (компонент `communication`) | IN_PROGRESS | Ветка `phase-10/web-chat`: внутренний API каналов с токеном, диалоги и история, ответ Авроры, уведомления. Адаптера `aurora-web`, страницы, Web Push и развёртывания ещё нет (TASK-0086…0090) |
 | Остальные подсистемы | PLANNED | |
 
 ## Следующие шаги (передача работы, 2026-12-09)
 
-`main` — после слияния PR #12 и #13 (`ad82b53`): PHASE-00…PHASE-09 завершены, CI зелёный. PHASE-10 — ветка
-`phase-10/web-chat`: спецификация `COMMUNICATION_V1.md` утверждена (ADR-0024, ADR-0025), TASK-0084 (схемы
-`conversation` и `web`) реализована; дальше TASK-0085 (компонент ядра `communication`).
+### Где остановились
 
-1. PHASE-10 по задачам TASK-0084…0090 (`TASKS.md`); домен для веб-чата — от владельца до развёртывания.
-2. При развёртывании на Kamatera: файл ключа DeepSeek на сервере и `AURORA_DEEPSEEK_API_KEY_FILE` в `[aurora] env`
-   файла guardian (`deployment/README.md`, шаг 4a). Без них ядро в production не запускается (код 78).
-3. Запоминание разговоров Авророй и потоковая передача — после PHASE-10 (ADR-0024).
-4. Известное ограничение PHASE-09 для следующих фаз: поиск воспоминаний для запроса — по словам вопроса; поиск по
-   смыслу — TBD (ADR-0019).
+- `main` (`ad82b53`): PHASE-00…PHASE-09 завершены, CI зелёный.
+- Ветка **`phase-10/web-chat`** — только локально, на GitHub не отправлена, PR нет. Коммиты поверх `main`:
+  решение по каналу, спецификация и ADR, PWA, TASK-0084 (`e36646a`), TASK-0085 (`594a21d`).
+- Сделано в PHASE-10: TASK-0083 (спецификация `docs/05-world-interaction/COMMUNICATION_V1.md`, ADR-0024 и
+  ADR-0025 утверждены), TASK-0084 (миграция 0006: схемы `conversation`, `web`, роль `aurora_web`),
+  TASK-0085 (компонент ядра `communication`: внутренний API каналов, диалоги, история, уведомления).
+  Проверено: 375 тестов на PostgreSQL 18, fmt, clippy `-D warnings`, `storage-e2e`, `continuity-e2e`,
+  `ai-e2e` (с шагом канала общения).
+- Порядок работы прежний: небольшие проверенные шаги → тесты → документация (`TASKS.md`, сессия
+  `process/sessions/…`, спецификация) → коммит; в конце фазы — PR, сливает владелец.
 
-**Ожидают решения владельца** — раздел ниже. **Долги из прошлых фаз** — `TASKS.md` (BACKLOG): TASK-0049
-(внешнее хранилище копий), TASK-0057 (восстановление ключа Авроры), TASK-0058 (конфликтующие экземпляры),
-TASK-0041, TASK-0031, TASK-0022, TASK-0013, TASK-0075.
+### Что делать дальше (PHASE-10, `COMMUNICATION_V1.md` §12)
 
-**Рабочие заметки для продолжения.** Rust 1.100.1; в Bash — `export PATH="$HOME/.cargo/bin:$PATH"`. Тесты с базой:
-контейнер `postgres:18-alpine` на `127.0.0.1:55432` (пользователь `aurora`), переменные
-`AURORA_TEST_DATABASE_URL=postgres://aurora:<пароль>@127.0.0.1:55432/postgres` и `AURORA_REQUIRE_DB_TESTS=1`;
-тесты `aurora-storage` — с `--features testing`. Не запускать тесты Windows и Linux одновременно против одного
-сервера PostgreSQL: роли общие для сервера, каждый процесс назначает им свой пароль. Сквозные проверки:
-`docker build -f deployment/Dockerfile -t aurora:ci .`, `--target backup -t aurora-backup:ci`, затем
-`scripts/*-e2e.sh`. PR сливает только владелец.
+1. **TASK-0086 — адаптер `aurora-web`** (новый крейт `web/`, бинарный файл `aurora-web` в том же образе;
+   `COMMUNICATION_V1.md` §2, §7, §8, §10):
+   - HTTP — `axum` 0.8 (как в ядре); к ядру — HTTP-клиент (`reqwest` 0.13 уже в `aurora-ai`) с токеном канала;
+   - конфигурация `configs/web/*.toml`: `listen` (`0.0.0.0:8080`), `core_url` (`http://aurora:7080`),
+     `public_origin` (`https://<домен>`), сроки сессий;
+   - секреты: `AURORA_WEB_DB_PASSWORD` (роль `aurora_web`), `AURORA_CHANNEL_WEB_TOKEN` (тот же, что у ядра),
+     `AURORA_WEB_KEY_FILE` (ключ шифрования секрета TOTP, XChaCha20-Poly1305), `AURORA_WEB_VAPID_KEY_FILE`;
+   - вход: пароль от 12 символов, Argon2id (19 МиБ, 2 прохода, 1 поток); TOTP RFC 6238 (SHA-1, 6 цифр, 30 с,
+     ±1 шаг), каждый шаг — один раз (`aurora_storage::web::Web::accept_totp_step`); неверный пароль и код —
+     одинаковый `401 INVALID_CREDENTIALS`; 5 неудач подряд → блокировка 1 мин, далее удвоение до 1 ч
+     (`set_failures`); события — `record_auth_event`;
+   - сессия: 32 случайных байта в cookie `__Host-aurora_session` (`Secure`, `HttpOnly`, `SameSite=Strict`,
+     `Path=/`), в базе — SHA-256; 7 дней без обращений, не дольше 30 дней; выход, «выйти на всех устройствах»;
+   - защита: `Origin` = `public_origin` и `Content-Type: application/json` для изменяющих запросов, тело до
+     64 КиБ, CSP и заголовки из §7 (+ `worker-src 'self'; manifest-src 'self'` из §8.1);
+   - публичный API `/api/v1/…` (сессия, диалоги, сообщения, состояние, подписки) — проверка сессии и передача
+     во внутренний API ядра; ядро недоступно — `503` «Аврора недоступна»;
+   - команды на сервере: `aurora-web owner init` (пароль из терминала, не из аргументов; QR-код TOTP в
+     терминале и строка `otpauth://`; вход — после первого кода), `owner reset` (новые данные, все сессии
+     завершены), `sessions list`, `sessions revoke-all`, `vapid keygen`;
+   - тесты: правила входа и блокировки, повтор кода, сроки и атрибуты cookie, CSRF, разделение прав.
+2. **TASK-0087 — страница и PWA** (§8, §8.1): TypeScript без фреймворка, `tsc` в отдельной стадии
+   `deployment/Dockerfile`; чат, список диалогов, ошибки, страница состояния, подсказка установки;
+   `manifest.webmanifest`, значки 192/512 (+ `maskable`, `apple-touch-icon`) — простой знак из букв, пока
+   владелец не пришлёт свой; `sw.js`: кэш оболочки по версии сборки, `/api/…` не кэшировать, `push` и
+   `notificationclick`, «Доступна новая версия». Текст сообщений — только `textContent`.
+3. **TASK-0090 — уведомления Web Push** (§9): адаптер забирает события ядра длинным опросом
+   `GET /internal/v1/notifications?after=<n>&wait=30`, номер последнего доставленного — `web.delivery`
+   (`set_last_delivered`); шифрование RFC 8291, VAPID RFC 8292 (выбрать крейт или реализовать; проверить
+   поддельной службой доставки с расшифровкой); `404`/`410` от службы → удалить подписку; важные события одного
+   вида — не чаще раза в 10 минут; «Аврора недоступна» — ядро не отвечает дольше 2 минут, затем «снова доступна».
+4. **TASK-0088 — развёртывание:** службы `web` и `caddy` в `deployment/docker-compose.prod.yml` (порты 80/443,
+   `AURORA_WEB_DOMAIN`), секреты, `[communication] enabled = true, listen = "0.0.0.0:7080"` в
+   `configs/production.toml`, `AURORA_CHANNEL_WEB_TOKEN_FILE` в `[aurora] env` файла guardian,
+   `AURORA_WEB_DB_PASSWORD` для `db-admin provision-roles`, шаги в `deployment/README.md`; `scripts/web-e2e.sh`
+   в CI (вход через `caddy` с `tls internal`, перезапуск, история, PWA-проверки §8.1).
+5. **TASK-0089** — критерии PHASE-10 (`COMMUNICATION_V1.md` §12), `PROJECT_STATUS.md`, `CHANGELOG.md`, отправить
+   ветку и открыть PR. Сообщать владельцу о готовности PR только после зелёного CI.
+
+### Ждёт владельца
+
+- Домен или поддомен для веб-чата с записью DNS `A` на сервер Kamatera — до развёртывания (не нужен для разработки).
+- Состав уведомлений (`COMMUNICATION_V1.md` §9) — владелец может уточнить; значок/логотип Авроры — по желанию.
+- Раздел «Требуется решение владельца» ниже.
+
+### Помнить
+
+- Ключ DeepSeek — только в `deployment/secrets/deepseek_api_key` (в `.gitignore`); файл **не читать**, ключ
+  нигде не выводить. Настоящие вызовы модели — только с согласия владельца.
+- После развёртывания на Kamatera без ключа DeepSeek и `AURORA_DEEPSEEK_API_KEY_FILE` ядро в production не
+  запускается (код 78, `deployment/README.md` шаг 4a).
+- Известные ограничения: воспоминания для запроса ищутся по словам вопроса (поиск по смыслу — TBD, ADR-0019);
+  запоминание разговоров и потоковая передача — после PHASE-10 (ADR-0024).
+- Долги прошлых фаз — `TASKS.md` (BACKLOG): TASK-0049, TASK-0057, TASK-0058, TASK-0041, TASK-0031, TASK-0022,
+  TASK-0013, TASK-0075.
+
+### Рабочие заметки
+
+- Rust 1.100.1; в Bash — `export PATH="$HOME/.cargo/bin:$PATH"`. Python нет; для многострочных правок — `perl`
+  или инструмент Edit (часть файлов с CRLF: в шаблонах `perl` писать `\r?\n`).
+- GitHub CLI в Bash не в `PATH`: `"/c/Program Files/GitHub CLI/gh.exe"`.
+- Тестовая база: `docker run -d --name aurora-test-pg -p 127.0.0.1:55432:5432 -e POSTGRES_USER=aurora
+  -e POSTGRES_PASSWORD=ci-only-password -e POSTGRES_DB=postgres postgres:18-alpine`, затем
+  `AURORA_TEST_DATABASE_URL=postgres://aurora:ci-only-password@127.0.0.1:55432/postgres` и
+  `AURORA_REQUIRE_DB_TESTS=1`; тесты `aurora-storage` — с `--features testing`. Не запускать тесты Windows и
+  Linux одновременно против одного сервера (роли общие).
+- Сквозные проверки: `docker build -f deployment/Dockerfile -t aurora:ci .`, `--target backup -t
+  aurora-backup:ci`, затем `LC_ALL=C.UTF-8 bash scripts/<имя>-e2e.sh aurora:ci aurora-backup:ci` — с UTF-8, как
+  в CI (без неё проверка `ai-e2e` однажды проходила локально и падала в CI).
+- В сквозных проверках под `set -e`/`pipefail` команды, которые ожидаемо завершаются ошибкой, писать как
+  `out=$(cmd) || true` и проверять `out`.
 
 ## Окружение разработки (проверено)
 
