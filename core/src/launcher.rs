@@ -1,11 +1,14 @@
 //! Начальный механизм запуска и штатной остановки (PHASE-01).
 //!
-//! Запускает компоненты в порядке добавления и останавливает в обратном порядке,
+//! Запускает компоненты в порядке зависимостей (без них — в порядке добавления)
+//! и останавливает в обратном порядке,
 //! ограничивая каждую операцию тайм-аутом (`CORE_ARCHITECTURE.md` §21.1,
 //! `CODING_STANDARDS.md` §8.5). При сбое запуска уже подготовленные компоненты
 //! останавливаются, система переходит в `Failed` и не возобновляет работу сама.
 //!
-//! Вне рамок PHASE-01: реестр модулей, граф зависимостей, Health Monitor,
+//! Зависимости проверяются до первого вызова компонента (`dependency.rs`).
+//!
+//! Ещё не реализовано: реестр модулей, Health Monitor,
 //! Error Handler с политиками повторов (PHASE-02); аварийная остановка — отдельный
 //! процесс `aurora-guardian` (ADR-0005, PHASE-03).
 
@@ -15,6 +18,7 @@ use std::time::Duration;
 use tracing::{debug, error, info, warn};
 
 use crate::component::{BoxFuture, Component, ComponentId, ComponentState};
+use crate::dependency::{Node, start_order};
 use crate::error::{ComponentError, CoreError};
 use crate::lifecycle::SystemState;
 
@@ -149,6 +153,13 @@ impl Launcher {
     {
         self.set_state(SystemState::Initializing)?;
 
+        // Зависимости проверяются до вызова любого компонента (§5.2, шаг 7).
+        if let Err(e) = self.order_by_dependencies() {
+            error!(error = %e, error_code = e.category().code(), "состав системы некорректен");
+            self.set_state(SystemState::Failed)?;
+            return Err(e);
+        }
+
         if let Err(start_error) = self.start_all().await {
             error!(
                 error = %start_error,
@@ -193,6 +204,29 @@ impl Launcher {
         }
         info!(from = ?self.state, to = ?to, "переход состояния системы");
         self.state = to;
+        Ok(())
+    }
+
+    /// Переупорядочивает компоненты так, чтобы зависимости запускались первыми
+    /// (а при остановке в обратном порядке — останавливались последними).
+    fn order_by_dependencies(&mut self) -> Result<(), CoreError> {
+        let order = {
+            let nodes: Vec<Node<'_>> = self
+                .components
+                .iter()
+                .map(|m| (m.id(), m.component.dependencies()))
+                .collect();
+            start_order(&nodes)?
+        };
+        let mut slots: Vec<Option<Managed>> = self.components.drain(..).map(Some).collect();
+        self.components = order
+            .into_iter()
+            .filter_map(|i| slots.get_mut(i).and_then(Option::take))
+            .collect();
+        debug!(
+            order = ?self.components.iter().map(|m| m.id().as_str()).collect::<Vec<_>>(),
+            "порядок запуска компонентов"
+        );
         Ok(())
     }
 
@@ -276,6 +310,7 @@ mod tests {
         journal: Journal,
         fail_on: Option<&'static str>,
         stop_delay: Option<Duration>,
+        deps: Vec<ComponentId>,
     }
 
     impl TestComponent {
@@ -285,11 +320,17 @@ mod tests {
                 journal: Arc::clone(journal),
                 fail_on: None,
                 stop_delay: None,
+                deps: Vec::new(),
             })
         }
 
         fn failing_on(mut self: Box<Self>, op: &'static str) -> Box<Self> {
             self.fail_on = Some(op);
+            self
+        }
+
+        fn depending_on(mut self: Box<Self>, deps: &[&str]) -> Box<Self> {
+            self.deps = deps.iter().map(|d| ComponentId::new(*d).unwrap()).collect();
             self
         }
 
@@ -316,6 +357,10 @@ mod tests {
     impl Component for TestComponent {
         fn id(&self) -> &ComponentId {
             &self.id
+        }
+
+        fn dependencies(&self) -> &[ComponentId] {
+            &self.deps
         }
 
         fn initialize(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
@@ -527,5 +572,100 @@ mod tests {
                 .is_err()
         );
         assert!(entries(&journal).is_empty());
+    }
+
+    #[tokio::test]
+    async fn dependencies_start_first_and_stop_last() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT);
+        launcher
+            .add(TestComponent::boxed("api", &journal).depending_on(&["memory"]))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("memory", &journal).depending_on(&["storage"]))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("storage", &journal))
+            .unwrap();
+
+        launcher.run(async {}).await.unwrap();
+
+        assert_eq!(
+            entries(&journal),
+            [
+                "initialize storage",
+                "initialize memory",
+                "initialize api",
+                "start storage",
+                "start memory",
+                "start api",
+                "stop api",
+                "stop memory",
+                "stop storage"
+            ]
+        );
+        assert_eq!(launcher.state(), SystemState::Stopped);
+    }
+
+    #[tokio::test]
+    async fn missing_dependency_prevents_any_start() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT);
+        launcher
+            .add(TestComponent::boxed("storage", &journal))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("memory", &journal).depending_on(&["vault"]))
+            .unwrap();
+
+        let err = launcher.run(async {}).await.unwrap_err();
+
+        assert!(matches!(err, CoreError::Dependency(_)), "{err}");
+        assert_eq!(err.exit_code(), 78);
+        assert_eq!(launcher.state(), SystemState::Failed);
+        assert!(
+            entries(&journal).is_empty(),
+            "ни один компонент не должен вызываться"
+        );
+        assert_eq!(
+            launcher.component_state(&id("storage")),
+            Some(ComponentState::Registered)
+        );
+    }
+
+    #[tokio::test]
+    async fn dependency_cycle_prevents_any_start() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT);
+        launcher
+            .add(TestComponent::boxed("a", &journal).depending_on(&["b"]))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("b", &journal).depending_on(&["a"]))
+            .unwrap();
+
+        let err = launcher.run(async {}).await.unwrap_err();
+
+        assert!(matches!(err, CoreError::Dependency(_)), "{err}");
+        assert_eq!(launcher.state(), SystemState::Failed);
+        assert!(entries(&journal).is_empty());
+    }
+
+    #[tokio::test]
+    async fn dependent_is_not_started_when_dependency_fails() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT);
+        launcher
+            .add(TestComponent::boxed("api", &journal).depending_on(&["storage"]))
+            .unwrap();
+        launcher
+            .add(TestComponent::boxed("storage", &journal).failing_on("start"))
+            .unwrap();
+
+        launcher.run(async {}).await.unwrap_err();
+
+        let log = entries(&journal);
+        assert!(!log.contains(&"start api".to_string()), "{log:?}");
+        assert_eq!(launcher.state(), SystemState::Failed);
     }
 }

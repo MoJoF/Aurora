@@ -10,6 +10,7 @@
 
 pub mod component;
 pub mod config;
+pub mod dependency;
 pub mod error;
 pub mod launcher;
 pub mod lifecycle;
@@ -17,6 +18,7 @@ pub mod logging;
 
 pub use component::{BoxFuture, Component, ComponentId, ComponentState};
 pub use config::{CoreConfig, Environment};
+pub use dependency::DependencyError;
 pub use error::{ComponentError, CoreError, ErrorCategory};
 pub use launcher::Launcher;
 pub use lifecycle::SystemState;

@@ -20,7 +20,7 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 
 ## PHASE-01 — Базовый каркас
 
-Ветка `phase-01/foundation`.
+Ветка `phase-01/foundation`, PR #2 слит в `main` (`fdfdbe2`, 2026-12-09).
 
 | ID | Задача | Приоритет | Статус | Проверка / примечание |
 |---|---|---|---|---|
@@ -31,6 +31,22 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0016 | Запуск и штатная остановка | HIGH | COMPLETED | `launcher.rs`, 9 тестов (порядок, сбои, тайм-ауты); SIGTERM → код 0 проверен в контейнере |
 | TASK-0021 | Контейнерная конфигурация | MEDIUM | COMPLETED | `deployment/Dockerfile`: образ 120 МБ, процесс ~2,3 МБ RAM, uid 10001; проверка добавлена в CI |
 | TASK-0022 | Ручная проверка Ctrl+C на Windows | LOW | BACKLOG | Автоматически не проверялось: в тестах трудно послать Ctrl+C дочернему процессу на Windows. Путь SIGTERM проверен на Linux |
+
+## PHASE-02 — Центральное ядро Aurora Core
+
+Ветка `phase-02/core`. Bootstrap, Lifecycle, Configuration и Shutdown Manager частично реализованы в PHASE-01
+(`main.rs`, `launcher.rs`, `config.rs`) и дорабатываются в задачах ниже.
+
+| ID | Задача | Приоритет | Статус | Проверка / примечание |
+|---|---|---|---|---|
+| TASK-0023 | Dependency Manager: порядок запуска, отсутствующие зависимости, циклы | HIGH | COMPLETED | `dependency.rs` (9 тестов), `launcher.rs` (+4 теста). Необязательные зависимости и совместимость версий — TBD |
+| TASK-0024 | Module Registry: манифест компонента | HIGH | BACKLOG | Поля из §7.1, для которых нет решения (интерфейсы, разрешения, совместимость), — TBD |
+| TASK-0025 | Event Bus: внутрипроцессная шина с ограниченной очередью, разделение событий и команд | HIGH | BACKLOG | Вместе с TASK-0020 |
+| TASK-0026 | State Manager: снимок состояния системы и компонентов | HIGH | BACKLOG | Без постоянного хранения до PHASE-04 |
+| TASK-0027 | Health Monitor: проверки состояния, Degraded, ограниченный перезапуск | MEDIUM | BACKLOG | |
+| TASK-0028 | Error Handler: централизованная регистрация ошибок | MEDIUM | BACKLOG | |
+| TASK-0029 | Module Manager: остановка, перезапуск и отключение компонента во время работы | MEDIUM | BACKLOG | |
+| TASK-0030 | Проверка: повторный запуск не повреждает состояние | HIGH | BACKLOG | Критерий готовности PHASE-02 |
 
 ## Подготовительные спецификации (до соответствующих фаз)
 
