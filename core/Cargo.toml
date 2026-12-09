@@ -28,4 +28,6 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
 
 [dev-dependencies]
+# Управляемое время в тестах наблюдения (только для тестов).
+tokio = { version = "1.54.1", default-features = false, features = ["test-util"] }
 tempfile = "3.27.0"

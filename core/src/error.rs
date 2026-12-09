@@ -115,6 +115,13 @@ pub enum CoreError {
     #[error(transparent)]
     Dependency(#[from] DependencyError),
 
+    /// Компонент нельзя запустить: его зависимость не работает.
+    #[error("компонент `{component}` не запущен: не работает зависимость `{dependency}`")]
+    DependencyNotRunning {
+        component: ComponentId,
+        dependency: ComponentId,
+    },
+
     /// Идентификатор зарезервирован ядром.
     #[error("идентификатор `{0}` зарезервирован ядром")]
     ReservedComponentId(ComponentId),
@@ -163,6 +170,7 @@ impl CoreError {
             Self::Component { source, .. } => source.category(),
             Self::DuplicateComponent(_)
             | Self::ReservedComponentId(_)
+            | Self::DependencyNotRunning { .. }
             | Self::InvalidComponentTransition { .. }
             | Self::InvalidSystemTransition { .. } => ErrorCategory::Internal,
             Self::Timeout { .. } => ErrorCategory::Resource,

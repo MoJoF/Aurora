@@ -13,6 +13,7 @@ pub mod component;
 pub mod config;
 pub mod dependency;
 pub mod error;
+pub mod error_handler;
 pub mod event;
 pub mod launcher;
 pub mod lifecycle;
@@ -20,15 +21,17 @@ pub mod logging;
 pub mod manifest;
 pub mod state;
 
+pub use component::Health;
 pub use component::{BoxFuture, Component, ComponentContext, ComponentId, ComponentState};
 pub use config::{CoreConfig, Environment};
 pub use dependency::DependencyError;
 pub use error::{ComponentError, CoreError, ErrorCategory};
+pub use error_handler::{Recovery, RestartPolicy};
 pub use event::{
     CorrelationId, Event, EventError, EventFilter, EventId, EventPublisher, EventType, NewEvent,
     RecvError, Severity, Subscription,
 };
-pub use launcher::Launcher;
+pub use launcher::{ControlCommand, ControlError, ControlHandle, Launcher, LauncherSettings};
 pub use lifecycle::SystemState;
 pub use manifest::{ComponentManifest, ManifestError, Version};
 pub use state::{ComponentStatus, StateView, SystemSnapshot};

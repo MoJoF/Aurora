@@ -415,17 +415,27 @@ pub mod types {
     pub const MODULE_STARTED: &str = "module.started";
     pub const MODULE_STOPPED: &str = "module.stopped";
     pub const MODULE_FAILED: &str = "module.failed";
+    pub const MODULE_DEGRADED: &str = "module.degraded";
+    pub const MODULE_RECOVERED: &str = "module.recovered";
+    pub const MODULE_DISABLED: &str = "module.disabled";
     pub const SYSTEM_STARTED: &str = "system.started";
     pub const SYSTEM_SHUTDOWN_REQUESTED: &str = "system.shutdown_requested";
     pub const SYSTEM_STOPPED: &str = "system.stopped";
     pub const SYSTEM_FAILED: &str = "system.failed";
+    pub const SYSTEM_DEGRADED: &str = "system.degraded";
+    pub const SYSTEM_RECOVERED: &str = "system.recovered";
 
     /// Все типы ядра — для проверки формата в тестах.
-    pub const ALL: [&str; 8] = [
+    pub const ALL: [&str; 13] = [
         MODULE_REGISTERED,
         MODULE_STARTED,
         MODULE_STOPPED,
         MODULE_FAILED,
+        MODULE_DEGRADED,
+        MODULE_RECOVERED,
+        MODULE_DISABLED,
+        SYSTEM_DEGRADED,
+        SYSTEM_RECOVERED,
         SYSTEM_STARTED,
         SYSTEM_SHUTDOWN_REQUESTED,
         SYSTEM_STOPPED,
