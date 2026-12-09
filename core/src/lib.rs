@@ -15,6 +15,8 @@ pub mod dependency;
 pub mod error;
 pub mod error_handler;
 pub mod event;
+pub mod identity;
+pub mod identity_admin;
 pub mod launcher;
 pub mod lifecycle;
 pub mod logging;

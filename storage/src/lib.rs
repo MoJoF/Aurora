@@ -3,6 +3,7 @@
 //! - [`Database`] — Database Manager: пул соединений, повтор при недоступности, транзакции;
 //! - [`schema`] — встроенные миграции и сверка версии схемы;
 //! - [`system`] — Data Access Layer области `system`;
+//! - [`identity`] — Data Access Layer области `identity` (байты истории; проверка — `aurora-identity`);
 //! - [`roles`] — роли базы и назначение паролей;
 //! - [`StorageError`] — классификация ошибок хранения.
 //!
@@ -11,6 +12,7 @@
 
 pub mod database;
 pub mod error;
+pub mod identity;
 pub mod roles;
 pub mod schema;
 pub mod system;

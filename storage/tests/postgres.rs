@@ -8,10 +8,11 @@ use std::time::Duration;
 use aurora_storage::roles::Role;
 use aurora_storage::system::{InstanceEnvironment, InstanceStatus, NewInstance, NodeName};
 use aurora_storage::testing::TestDatabase;
-use aurora_storage::{ConnectOptions, Database, SchemaError, StorageError, schema};
+use aurora_storage::{ConnectOptions, Database, SchemaError, StorageError, Uuid, schema};
 
-fn new_instance() -> NewInstance {
+fn new_instance(aurora_id: Uuid) -> NewInstance {
     NewInstance {
+        aurora_id,
         environment: InstanceEnvironment::Test,
         node: NodeName::new("test-node").unwrap(),
         core_version: "0.0.1".into(),
@@ -28,7 +29,9 @@ async fn migrations_apply_once_and_schema_verifies() {
         Err(StorageError::Schema(SchemaError::NotInitialized))
     ));
     let applied = schema::migrate(db.admin()).await.unwrap();
-    assert_eq!(applied, vec![schema::expected_version()]);
+    let all: Vec<i64> = schema::MIGRATOR.iter().map(|m| m.version).collect();
+    assert_eq!(applied, all);
+    assert_eq!(applied.last(), Some(&schema::expected_version()));
     assert_eq!(
         schema::migrate(db.admin()).await.unwrap(),
         Vec::<i64>::new()
@@ -95,17 +98,23 @@ async fn data_persists_and_versions_advance() {
         return;
     };
     let app = db.connect_as(Role::App).await;
+    let aurora_id = db.stub_identity().await;
     assert_eq!(
         schema::verify(&app).await.unwrap(),
         schema::expected_version()
     );
 
     let mut tx = app.begin().await.unwrap();
-    let created = tx.instances().register(&new_instance()).await.unwrap();
+    let created = tx
+        .instances()
+        .register(&new_instance(aurora_id))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(created.status, InstanceStatus::Running);
     assert_eq!(created.version, 1);
     assert_eq!(created.id.get_version_num(), 7);
+    assert_eq!(created.aurora_id, Some(aurora_id));
 
     let mut tx = app.begin().await.unwrap();
     let seen = tx.instances().heartbeat(created.id, 1).await.unwrap();
@@ -136,12 +145,21 @@ async fn uncommitted_transaction_is_rolled_back() {
         return;
     };
     let app = db.connect_as(Role::App).await;
+    let aurora_id = db.stub_identity().await;
 
     let mut tx = app.begin().await.unwrap();
-    let dropped = tx.instances().register(&new_instance()).await.unwrap();
+    let dropped = tx
+        .instances()
+        .register(&new_instance(aurora_id))
+        .await
+        .unwrap();
     drop(tx);
     let mut tx = app.begin().await.unwrap();
-    let explicit = tx.instances().register(&new_instance()).await.unwrap();
+    let explicit = tx
+        .instances()
+        .register(&new_instance(aurora_id))
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
 
     let mut tx = app.begin().await.unwrap();
@@ -158,8 +176,13 @@ async fn concurrent_change_is_a_conflict() {
         return;
     };
     let app = db.connect_as(Role::App).await;
+    let aurora_id = db.stub_identity().await;
     let mut tx = app.begin().await.unwrap();
-    let created = tx.instances().register(&new_instance()).await.unwrap();
+    let created = tx
+        .instances()
+        .register(&new_instance(aurora_id))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     let mut tx = app.begin().await.unwrap();
@@ -190,8 +213,9 @@ async fn invalid_data_is_rejected_by_code_and_by_database() {
         return;
     };
     let app = db.connect_as(Role::App).await;
+    let aurora_id = db.stub_identity().await;
     let mut tx = app.begin().await.unwrap();
-    let mut bad = new_instance();
+    let mut bad = new_instance(aurora_id);
     bad.core_version = String::new();
     assert!(matches!(
         tx.instances().register(&bad).await,
@@ -232,8 +256,12 @@ async fn roles_have_least_privilege() {
         return;
     };
     let app = db.connect_as(Role::App).await;
+    let aurora_id = db.stub_identity().await;
     let mut tx = app.begin().await.unwrap();
-    tx.instances().register(&new_instance()).await.unwrap();
+    tx.instances()
+        .register(&new_instance(aurora_id))
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
 
     for statement in [

@@ -52,6 +52,7 @@ name = "aurora-backup"
 version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
+ "aurora-identity",
  "aurora-secret",
  "aurora-storage",
  "serde",
@@ -71,6 +72,7 @@ name = "aurora-core"
 version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
+ "aurora-identity",
  "aurora-owner-auth",
  "aurora-secret",
  "aurora-storage",
@@ -101,6 +103,23 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
+name = "aurora-identity"
+version = "0.0.1"
+dependencies = [
+ "aurora-storage",
+ "base64 0.23.1",
+ "ed25519-dalek",
+ "getrandom",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror",
+ "tokio",
  "uuid",
 ]
 

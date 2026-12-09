@@ -10,6 +10,8 @@
 secrets/
 # Ключ владельца (aurora-admin keygen) и конфигурация guardian конкретного сервера
 aurora-owner*
+# Закрытый ключ Авроры (aurora identity keygen)
+*identity_key*
 deployment/guardian.toml
 
 # Локальные данные и журналы

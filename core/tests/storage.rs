@@ -1,16 +1,18 @@
-//! Компонент `storage` в составе ядра на настоящем PostgreSQL (`STORAGE_V1.md` §9, §11).
-//! Без `AURORA_TEST_DATABASE_URL` пропускаются.
+//! Компоненты `storage` и `identity` в составе ядра на настоящем PostgreSQL
+//! (`STORAGE_V1.md` §9, §11; `IDENTITY_V1.md` §6, §9). Без `AURORA_TEST_DATABASE_URL` пропускаются.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::Duration;
 
+use aurora_core::identity::IdentityComponent;
 use aurora_core::secret::Secret;
 use aurora_core::storage::{StorageComponent, StorageSettings};
 use aurora_core::{ErrorCategory, Launcher, LauncherSettings, RestartPolicy};
-use aurora_storage::ConnectOptions;
+use aurora_identity::IdentitySigningKey;
 use aurora_storage::roles::Role;
 use aurora_storage::system::{InstanceEnvironment, NodeName};
 use aurora_storage::testing::TestDatabase;
+use aurora_storage::{ConnectOptions, Uuid};
 
 fn launcher() -> Launcher {
     Launcher::new(LauncherSettings {
@@ -43,40 +45,159 @@ fn settings(db: &TestDatabase) -> StorageSettings {
     )
 }
 
-async fn rows(db: &TestDatabase) -> Vec<(String, i64)> {
-    let pool = sqlx::postgres::PgPoolOptions::new()
+/// Ядро с компонентами `storage` и `identity`, как в `main.rs`.
+fn system(db: &TestDatabase, password: String, key: IdentitySigningKey) -> Launcher {
+    let mut launcher = launcher();
+    let storage = StorageComponent::new(settings(db), Secret::new(password)).unwrap();
+    let identity = IdentityComponent::new(
+        key,
+        storage.handle(),
+        InstanceEnvironment::Test,
+        NodeName::new("test-node").unwrap(),
+    )
+    .unwrap();
+    // Сначала `identity`: порядок запуска задают зависимости, а не порядок добавления.
+    launcher.add(Box::new(identity)).unwrap();
+    launcher.add(Box::new(storage)).unwrap();
+    launcher
+}
+
+async fn admin_pool(db: &TestDatabase) -> sqlx::PgPool {
+    sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect_with(db.admin_options())
-        .await
-        .unwrap();
-    sqlx::query_as("SELECT status, version FROM system.instances")
-        .fetch_all(&pool)
         .await
         .unwrap()
 }
 
+async fn instances(db: &TestDatabase) -> Vec<(String, i64, Option<Uuid>)> {
+    sqlx::query_as("SELECT status, version, aurora_id FROM system.instances ORDER BY started_at")
+        .fetch_all(&admin_pool(db).await)
+        .await
+        .unwrap()
+}
+
+/// Сигнал остановки для запусков, которые должны завершиться ошибкой: если ядро всё же запустилось,
+/// оно штатно остановится, и тест упадёт на `unwrap_err`, а не зависнет.
+fn no_start_expected() -> tokio::time::Sleep {
+    tokio::time::sleep(Duration::from_secs(15))
+}
+
+/// Идентичность, созданная «владельцем»; возвращает её идентификатор и ключ.
+async fn create_identity(db: &TestDatabase) -> (Uuid, IdentitySigningKey) {
+    let key = IdentitySigningKey::generate().unwrap();
+    let app = db.connect_as(Role::App).await;
+    let identity = aurora_identity::create(&app, &key, None).await.unwrap();
+    app.close().await;
+    (identity.aurora_id, key)
+}
+
+fn same_key(key: &IdentitySigningKey) -> IdentitySigningKey {
+    IdentitySigningKey::from_secret_file(&key.to_secret_file()).unwrap()
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn instance_is_registered_kept_alive_and_stopped() {
+async fn instance_represents_identity_and_restart_keeps_it() {
     let Some(db) = TestDatabase::migrated().await else {
         return;
     };
     let password = db.role_password().await;
-    let mut launcher = launcher();
-    launcher
-        .add(Box::new(
-            StorageComponent::new(settings(&db), Secret::new(password)).unwrap(),
-        ))
-        .unwrap();
-    launcher
-        .run(tokio::time::sleep(Duration::from_millis(1200)))
+    let (aurora_id, key) = create_identity(&db).await;
+
+    for _ in 0..2 {
+        system(&db, password.clone(), same_key(&key))
+            .run(tokio::time::sleep(Duration::from_millis(1200)))
+            .await
+            .unwrap();
+    }
+    let rows = instances(&db).await;
+    assert_eq!(rows.len(), 2);
+    for (status, version, instance_identity) in &rows {
+        assert_eq!(status, "stopped");
+        // Регистрация, хотя бы одна отметка исправности, остановка.
+        assert!(*version >= 3, "версия {version}");
+        assert_eq!(*instance_identity, Some(aurora_id));
+    }
+    // Повторный запуск не создал новую идентичность.
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.aurora")
+        .fetch_one(&admin_pool(&db).await)
         .await
         .unwrap();
-    let rows = rows(&db).await;
-    assert_eq!(rows.len(), 1);
-    let (status, version) = &rows[0];
-    assert_eq!(status, "stopped");
-    // Регистрация, хотя бы одна отметка исправности, остановка.
-    assert!(*version >= 3, "версия {version}");
+    assert_eq!(count, 1);
+    db.drop_database().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn core_never_creates_identity() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let password = db.role_password().await;
+    let error = system(&db, password, IdentitySigningKey::generate().unwrap())
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Configuration, "{error}");
+    assert_eq!(error.exit_code(), 78);
+    assert!(
+        error.to_string().contains("aurora identity init"),
+        "{error}"
+    );
+    assert!(instances(&db).await.is_empty());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM identity.aurora")
+        .fetch_one(&admin_pool(&db).await)
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+    db.drop_database().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn foreign_or_retired_key_and_tampering_stop_the_core() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let password = db.role_password().await;
+    let (_, key) = create_identity(&db).await;
+
+    // Чужой ключ.
+    let error = system(
+        &db,
+        password.clone(),
+        IdentitySigningKey::generate().unwrap(),
+    )
+    .run(no_start_expected())
+    .await
+    .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Critical, "{error}");
+
+    // Прежний ключ после смены.
+    let next = IdentitySigningKey::generate().unwrap();
+    let app = db.connect_as(Role::App).await;
+    aurora_identity::rotate_key(&app, &key, &next, None)
+        .await
+        .unwrap();
+    app.close().await;
+    let error = system(&db, password.clone(), same_key(&key))
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Critical, "{error}");
+    assert!(error.to_string().contains("версии 1"), "{error}");
+
+    // Подмена истории администратором базы.
+    sqlx::query(
+        "UPDATE identity.events SET signature = decode(repeat('00', 64), 'hex') WHERE seq = 2",
+    )
+    .execute(&admin_pool(&db).await)
+    .await
+    .unwrap();
+    let error = system(&db, password, same_key(&next))
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Critical, "{error}");
+    assert!(instances(&db).await.is_empty());
     db.drop_database().await;
 }
 
@@ -86,25 +207,18 @@ async fn outdated_schema_stops_startup_with_configuration_error() {
         return;
     };
     let password = db.role_password().await;
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with(db.admin_options())
-        .await
-        .unwrap();
+    let (_, key) = create_identity(&db).await;
     sqlx::query("DELETE FROM _sqlx_migrations")
-        .execute(&pool)
+        .execute(&admin_pool(&db).await)
         .await
         .unwrap();
-    let mut launcher = launcher();
-    launcher
-        .add(Box::new(
-            StorageComponent::new(settings(&db), Secret::new(password)).unwrap(),
-        ))
-        .unwrap();
-    let error = launcher.run(std::future::pending()).await.unwrap_err();
+    let error = system(&db, password, key)
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
     assert_eq!(error.category(), ErrorCategory::Configuration, "{error}");
     assert_eq!(error.exit_code(), 78);
-    assert!(rows(&db).await.is_empty());
+    assert!(instances(&db).await.is_empty());
     db.drop_database().await;
 }
 
@@ -114,14 +228,14 @@ async fn wrong_password_is_a_permission_error() {
         return;
     };
     db.role_password().await;
-    let mut launcher = launcher();
-    launcher
-        .add(Box::new(
-            StorageComponent::new(settings(&db), Secret::new("not-the-password-1234".into()))
-                .unwrap(),
-        ))
-        .unwrap();
-    let error = launcher.run(std::future::pending()).await.unwrap_err();
+    let error = system(
+        &db,
+        "not-the-password-1234".into(),
+        IdentitySigningKey::generate().unwrap(),
+    )
+    .run(no_start_expected())
+    .await
+    .unwrap_err();
     assert_eq!(error.category(), ErrorCategory::Permission, "{error}");
     assert!(!error.to_string().contains("not-the-password-1234"));
     db.drop_database().await;

@@ -1,18 +1,21 @@
-//! Компонент ядра `storage`: подключение к PostgreSQL и учёт экземпляра (`STORAGE_V1.md` §9).
+//! Компонент ядра `storage`: подключение к PostgreSQL (`STORAGE_V1.md` §9, `IDENTITY_V1.md` §9).
 //!
 //! - `initialize` — подключение с повтором и сверка схемы со встроенными миграциями; при несовпадении
-//!   запуск отклоняется (миграции применяет только владелец);
-//! - `start` — регистрация экземпляра в `system.instances`;
-//! - `check_health` — отметка `last_seen_at`; недоступность базы — сбой проверки;
-//! - `stop` — отметка `stopped` и закрытие соединений.
+//!   запуск отклоняется (миграции применяет только владелец). Подключение передаётся зависимым
+//!   компонентам через [`DatabaseHandle`];
+//! - `check_health` — запрос к базе; недоступность базы — сбой проверки;
+//! - `stop` — закрытие соединений.
+//!
+//! Экземпляр ядра регистрирует компонент `identity` (ADR-0016): экземпляр представляет идентичность.
 
 use std::str::FromStr as _;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aurora_secret::Secret;
-use aurora_storage::system::{Instance, InstanceEnvironment, NewInstance, NodeName};
+use aurora_storage::system::{InstanceEnvironment, NodeName};
 use aurora_storage::{ConnectOptions, Database, StorageError, schema};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::component::{BoxFuture, Component, ComponentContext, ComponentId, Health};
 use crate::config::{ConfigError, CoreConfig, Environment};
@@ -36,6 +39,30 @@ pub struct StorageSettings {
 }
 
 impl StorageSettings {
+    /// Параметры подключения.
+    #[must_use]
+    pub fn options(&self) -> &ConnectOptions {
+        &self.options
+    }
+
+    /// Срок попыток подключения.
+    #[must_use]
+    pub fn connect_timeout(&self) -> Duration {
+        self.connect_timeout
+    }
+
+    /// Окружение экземпляра.
+    #[must_use]
+    pub fn environment(&self) -> InstanceEnvironment {
+        self.environment
+    }
+
+    /// Узел экземпляра.
+    #[must_use]
+    pub fn node(&self) -> &NodeName {
+        &self.node
+    }
+
     /// Параметры, заданные напрямую (испытания и инструменты).
     #[must_use]
     pub fn new(
@@ -94,13 +121,46 @@ impl StorageSettings {
     }
 }
 
+/// Подключение к базе, общее для компонента `storage` и зависящих от него компонентов.
+///
+/// Заполняется в `storage.initialize` и очищается в `storage.stop`. Зависимые компоненты запускаются
+/// после `storage` и останавливаются раньше него (порядок зависимостей), поэтому видят подключение
+/// на всём своём жизненном цикле.
+#[derive(Debug, Clone, Default)]
+pub struct DatabaseHandle(Arc<Mutex<Option<Database>>>);
+
+impl DatabaseHandle {
+    /// Текущее подключение; `None` — `storage` не инициализирован или остановлен.
+    #[must_use]
+    pub fn get(&self) -> Option<Database> {
+        self.0.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn set(&self, db: Option<Database>) -> Option<Database> {
+        match self.0.lock() {
+            Ok(mut slot) => std::mem::replace(&mut *slot, db),
+            // Отравление возможно только при панике другого владельца; подключение тогда не передаётся.
+            Err(_) => db,
+        }
+    }
+
+    /// Подключение для зависимого компонента.
+    ///
+    /// # Errors
+    /// [`ComponentError`] категории `Internal` — подключения нет (нарушен порядок запуска).
+    pub fn require(&self) -> Result<Database, ComponentError> {
+        self.get().ok_or_else(|| {
+            ComponentError::new(ErrorCategory::Internal, "база данных не подключена")
+        })
+    }
+}
+
 /// Компонент хранения.
 pub struct StorageComponent {
     manifest: ComponentManifest,
     settings: StorageSettings,
     password: Secret,
-    db: Option<Database>,
-    instance: Option<Instance>,
+    handle: DatabaseHandle,
 }
 
 impl StorageComponent {
@@ -123,26 +183,19 @@ impl StorageComponent {
             manifest,
             settings,
             password,
-            db: None,
-            instance: None,
+            handle: DatabaseHandle::default(),
         })
     }
 
-    /// Текущий зарегистрированный экземпляр.
+    /// Подключение для зависимых компонентов.
     #[must_use]
-    pub fn instance(&self) -> Option<&Instance> {
-        self.instance.as_ref()
-    }
-
-    fn database(&self) -> Result<&Database, ComponentError> {
-        self.db.as_ref().ok_or_else(|| {
-            ComponentError::new(ErrorCategory::Internal, "база данных не подключена")
-        })
+    pub fn handle(&self) -> DatabaseHandle {
+        self.handle.clone()
     }
 }
 
 /// Категория ошибки ядра для ошибки хранения: определяет реакцию Error Handler (ADR-0010).
-fn component_error(error: &StorageError) -> ComponentError {
+pub(crate) fn component_error(error: &StorageError) -> ComponentError {
     let category = match error {
         e if e.is_transient() => ErrorCategory::Storage,
         // Схему исправляет владелец (`aurora-backup migrate`): перезапуск бесполезен.
@@ -174,7 +227,9 @@ impl Component for StorageComponent {
             match schema::verify(&db).await {
                 Ok(version) => {
                     info!(schema_version = version, host = %self.settings.options.host, "база данных подключена");
-                    self.db = Some(db);
+                    if let Some(previous) = self.handle.set(Some(db)) {
+                        previous.close().await;
+                    }
                     Ok(())
                 }
                 Err(e) => {
@@ -186,47 +241,12 @@ impl Component for StorageComponent {
     }
 
     fn start(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
-        Box::pin(async move {
-            let new = NewInstance {
-                environment: self.settings.environment,
-                node: self.settings.node.clone(),
-                core_version: crate::VERSION.to_owned(),
-            };
-            let mut tx = self
-                .database()?
-                .begin()
-                .await
-                .map_err(|e| component_error(&e))?;
-            let instance = tx
-                .instances()
-                .register(&new)
-                .await
-                .map_err(|e| component_error(&e))?;
-            tx.commit().await.map_err(|e| component_error(&e))?;
-            info!(instance_id = %instance.id, node = %self.settings.node, "экземпляр зарегистрирован");
-            self.instance = Some(instance);
-            Ok(())
-        })
+        Box::pin(async { Ok(()) })
     }
 
     fn stop(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
         Box::pin(async move {
-            if let (Some(db), Some(instance)) = (self.db.take(), self.instance.take()) {
-                let result = async {
-                    let mut tx = db.begin().await?;
-                    tx.instances()
-                        .mark_stopped(instance.id, instance.version)
-                        .await?;
-                    tx.commit().await
-                }
-                .await;
-                match result {
-                    Ok(()) => info!(instance_id = %instance.id, "экземпляр отмечен остановленным"),
-                    // Остановка продолжается: соединения освобождаются в любом случае.
-                    Err(e) => {
-                        warn!(instance_id = %instance.id, error = %e, "не удалось отметить остановку экземпляра")
-                    }
-                }
+            if let Some(db) = self.handle.set(None) {
                 db.close().await;
             }
             Ok(())
@@ -235,22 +255,11 @@ impl Component for StorageComponent {
 
     fn check_health(&mut self) -> BoxFuture<'_, Result<Health, ComponentError>> {
         Box::pin(async move {
-            let instance = self.instance.as_ref().ok_or_else(|| {
-                ComponentError::new(ErrorCategory::Internal, "экземпляр не зарегистрирован")
-            })?;
-            let (id, version) = (instance.id, instance.version);
-            let mut tx = self
-                .database()?
-                .begin()
+            self.handle
+                .require()?
+                .ping()
                 .await
                 .map_err(|e| component_error(&e))?;
-            let updated = tx
-                .instances()
-                .heartbeat(id, version)
-                .await
-                .map_err(|e| component_error(&e))?;
-            tx.commit().await.map_err(|e| component_error(&e))?;
-            self.instance = Some(updated);
             Ok(Health::Healthy)
         })
     }

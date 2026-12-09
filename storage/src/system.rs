@@ -93,6 +93,8 @@ impl fmt::Display for NodeName {
 /// Данные нового экземпляра.
 #[derive(Debug, Clone)]
 pub struct NewInstance {
+    /// Идентичность, которую представляет экземпляр (`IDENTITY_V1.md` §8).
+    pub aurora_id: Uuid,
     pub environment: InstanceEnvironment,
     pub node: NodeName,
     pub core_version: String,
@@ -102,6 +104,8 @@ pub struct NewInstance {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Instance {
     pub id: Uuid,
+    /// Пусто у записей, созданных до PHASE-05.
+    pub aurora_id: Option<Uuid>,
     pub environment: InstanceEnvironment,
     pub node: String,
     pub core_version: String,
@@ -114,6 +118,7 @@ pub struct Instance {
 
 type Row = (
     Uuid,
+    Option<Uuid>,
     String,
     String,
     String,
@@ -126,16 +131,18 @@ type Row = (
 
 /// Столбцы результата в порядке [`Row`]; тест сверяет с ними тексты запросов.
 #[cfg(test)]
-const COLUMNS: &str = "id, environment, node, core_version, status, \
+const COLUMNS: &str = "id, aurora_id, environment, node, core_version, status, \
      (extract(epoch FROM started_at) * 1000)::bigint, \
      (extract(epoch FROM last_seen_at) * 1000)::bigint, \
      (extract(epoch FROM stopped_at) * 1000)::bigint, \
      version";
 
 fn from_row(row: Row) -> Result<Instance, StorageError> {
-    let (id, environment, node, core_version, status, started, seen, stopped, version) = row;
+    let (id, aurora_id, environment, node, core_version, status, started, seen, stopped, version) =
+        row;
     Ok(Instance {
         id,
+        aurora_id,
         environment: InstanceEnvironment::parse(&environment)?,
         node,
         core_version,
@@ -157,7 +164,7 @@ pub struct Instances<'t> {
 macro_rules! select_sql {
     ($tail:literal) => {
         concat!(
-            "SELECT id, environment, node, core_version, status, ",
+            "SELECT id, aurora_id, environment, node, core_version, status, ",
             "(extract(epoch FROM started_at) * 1000)::bigint, ",
             "(extract(epoch FROM last_seen_at) * 1000)::bigint, ",
             "(extract(epoch FROM stopped_at) * 1000)::bigint, version ",
@@ -170,7 +177,7 @@ macro_rules! returning_sql {
     ($head:literal) => {
         concat!(
             $head,
-            " RETURNING id, environment, node, core_version, status, ",
+            " RETURNING id, aurora_id, environment, node, core_version, status, ",
             "(extract(epoch FROM started_at) * 1000)::bigint, ",
             "(extract(epoch FROM last_seen_at) * 1000)::bigint, ",
             "(extract(epoch FROM stopped_at) * 1000)::bigint, version"
@@ -192,10 +199,11 @@ impl<'t> Instances<'t> {
             return Err(StorageError::Validation("версия ядра: 1–64 символа".into()));
         }
         let row: Row = sqlx::query_as(returning_sql!(
-            "INSERT INTO system.instances (id, environment, node, core_version, status) \
-             VALUES ($1, $2, $3, $4, 'running')"
+            "INSERT INTO system.instances (id, aurora_id, environment, node, core_version, status) \
+             VALUES ($1, $2, $3, $4, $5, 'running')"
         ))
         .bind(Uuid::now_v7())
+        .bind(new.aurora_id)
         .bind(new.environment.as_str())
         .bind(&new.node.0)
         .bind(&new.core_version)

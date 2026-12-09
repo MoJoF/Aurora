@@ -32,6 +32,16 @@ pub enum BackupKind {
     Manual,
 }
 
+/// Идентичность в копии (`IDENTITY_V1.md` §7): якорь для проверки восстановленной истории.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct IdentityMark {
+    pub aurora_id: uuid::Uuid,
+    pub head_seq: i64,
+    /// SHA-256 последнего события истории (hex).
+    pub head_hash: String,
+}
+
 /// Запись каталога.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", deny_unknown_fields)]
@@ -46,6 +56,9 @@ pub enum Event {
         schema_version: i64,
         program_version: String,
         row_counts: BTreeMap<String, i64>,
+        /// Нет у копий без идентичности (база до PHASE-05 или идентичность не создана).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        identity: Option<IdentityMark>,
         at_unix: u64,
     },
     #[serde(rename = "backup.verified")]
@@ -110,6 +123,7 @@ pub struct Copy {
     pub sha256: String,
     pub schema_version: i64,
     pub row_counts: BTreeMap<String, i64>,
+    pub identity: Option<IdentityMark>,
     pub created_unix: u64,
     pub verification: Verification,
     pub deleted: bool,
@@ -138,6 +152,7 @@ pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
                 sha256,
                 schema_version,
                 row_counts,
+                identity,
                 at_unix,
                 ..
             } => {
@@ -151,6 +166,7 @@ pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
                         sha256: sha256.clone(),
                         schema_version: *schema_version,
                         row_counts: row_counts.clone(),
+                        identity: identity.clone(),
                         created_unix: *at_unix,
                         verification: Verification::Unverified,
                         deleted: false,
@@ -330,6 +346,7 @@ mod tests {
             schema_version: 1,
             program_version: "0.0.1".into(),
             row_counts: BTreeMap::new(),
+            identity: None,
             at_unix: at,
         }
     }
@@ -376,6 +393,32 @@ mod tests {
             at_unix: 9,
         });
         assert_eq!(retention(&fold(&events), 3), vec!["s2".to_string()]);
+    }
+
+    #[test]
+    fn records_before_identity_still_parse_and_mark_round_trips() {
+        // Запись PHASE-04 без поля `identity`.
+        let old = "{\"event\":\"backup.created\",\"backup_id\":\"a\",\"kind\":\"manual\",\
+                   \"file\":\"a.dump\",\"size_bytes\":1,\"sha256\":\"00\",\"schema_version\":1,\
+                   \"program_version\":\"0.0.1\",\"row_counts\":{},\"at_unix\":1}";
+        let event: Event = serde_json::from_str(old).unwrap();
+        assert_eq!(fold(&[event])["a"].identity, None);
+
+        let mark = IdentityMark {
+            aurora_id: uuid::Uuid::now_v7(),
+            head_seq: 2,
+            head_hash: "ab".repeat(32),
+        };
+        let mut event = created("b", BackupKind::Manual, 1);
+        if let Event::BackupCreated { identity, .. } = &mut event {
+            *identity = Some(mark.clone());
+        }
+        let text = serde_json::to_string(&event).unwrap();
+        let parsed: Event = serde_json::from_str(&text).unwrap();
+        assert_eq!(fold(&[parsed])["b"].identity, Some(mark));
+        // Без идентичности поле не записывается: формат записей PHASE-04 не меняется.
+        let plain = serde_json::to_string(&created("c", BackupKind::Manual, 1)).unwrap();
+        assert!(!plain.contains("identity"));
     }
 
     #[test]

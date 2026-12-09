@@ -79,6 +79,46 @@ impl TestDatabase {
         Some(db)
     }
 
+    /// Временная база с миграциями до `version` включительно (испытание миграции непустой базы).
+    pub async fn migrated_to(version: i64) -> Option<Self> {
+        let db = Self::create().await?;
+        {
+            let _guard = CLUSTER_LOCK.lock().await;
+            schema::MIGRATOR
+                .run_to(version, db.admin.pool())
+                .await
+                .expect("миграции");
+        }
+        Some(db)
+    }
+
+    /// Создаёт идентичность-заглушку от имени администратора: только форма данных, без подписей
+    /// (подписи проверяет `aurora-identity`). Нужна, чтобы регистрировать экземпляры.
+    pub async fn stub_identity(&self) -> Uuid {
+        let aurora_id = Uuid::now_v7();
+        let mut tx = self.admin.begin().await.expect("транзакция");
+        let now = tx.identity().now_ms().await.expect("время базы");
+        let genesis = crate::identity::EventRecord {
+            seq: 1,
+            event_id: Uuid::now_v7(),
+            event_type: "identity.created".into(),
+            recorded_at_ms: now,
+            payload: b"{}".to_vec(),
+            hash: aurora_id.as_bytes().repeat(2),
+            signature: vec![0; crate::identity::SIGNATURE_LEN],
+        };
+        let head = crate::identity::Head {
+            identity_version: 1,
+            key_version: 1,
+        };
+        tx.identity()
+            .create(aurora_id, "Аврора", &genesis, &head)
+            .await
+            .expect("идентичность-заглушка");
+        tx.commit().await.expect("фиксация");
+        aurora_id
+    }
+
     /// Подключение администратора к временной базе.
     #[must_use]
     pub fn admin(&self) -> &Database {
