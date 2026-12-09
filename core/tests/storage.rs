@@ -1,11 +1,12 @@
-//! Компоненты `storage`, `identity` и `personality` в составе ядра на настоящем PostgreSQL
-//! (`STORAGE_V1.md` §9, §11; `IDENTITY_V1.md` §6, §9; `PERSONALITY_V1.md` §5, §7).
+//! Компоненты `storage`, `identity`, `personality` и `memory` в составе ядра на настоящем PostgreSQL
+//! (`STORAGE_V1.md` §9, §11; `IDENTITY_V1.md` §6, §9; `PERSONALITY_V1.md` §5, §7; `MEMORY_V1.md` §11).
 //! Без `AURORA_TEST_DATABASE_URL` пропускаются.
 #![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::time::Duration;
 
 use aurora_core::identity::IdentityComponent;
+use aurora_core::memory::MemoryComponent;
 use aurora_core::personality::PersonalityComponent;
 use aurora_core::secret::Secret;
 use aurora_core::storage::{StorageComponent, StorageSettings};
@@ -48,7 +49,7 @@ fn settings(db: &TestDatabase) -> StorageSettings {
     )
 }
 
-/// Ядро с компонентами `storage`, `identity` и `personality`, как в `main.rs`.
+/// Ядро с компонентами `storage`, `identity`, `personality` и `memory`, как в `main.rs`.
 fn system(db: &TestDatabase, password: String, key: IdentitySigningKey) -> Launcher {
     let mut launcher = launcher();
     let storage = StorageComponent::new(settings(db), Secret::new(password)).unwrap();
@@ -60,7 +61,9 @@ fn system(db: &TestDatabase, password: String, key: IdentitySigningKey) -> Launc
     )
     .unwrap();
     let personality = PersonalityComponent::new(storage.handle()).unwrap();
-    // Сначала `personality` и `identity`: порядок запуска задают зависимости, а не порядок добавления.
+    let memory = MemoryComponent::new(storage.handle()).unwrap();
+    // Сначала зависимые: порядок запуска задают зависимости, а не порядок добавления.
+    launcher.add(Box::new(memory)).unwrap();
     launcher.add(Box::new(personality)).unwrap();
     launcher.add(Box::new(identity)).unwrap();
     launcher.add(Box::new(storage)).unwrap();
@@ -305,5 +308,52 @@ async fn tampered_personality_stops_the_core() {
     assert_eq!(error.category(), ErrorCategory::Critical, "{error}");
     assert_eq!(error.exit_code(), 70);
     assert!(instances(&db).await.is_empty());
+    db.drop_database().await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn memory_is_verified_at_startup_and_tampering_stops_the_core() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let password = db.role_password().await;
+    let (aurora_id, key) = create_identity(&db).await;
+    let app = db.connect_as(Role::App).await;
+    let new: aurora_memory::NewMemory = serde_json::from_str(
+        r#"{"kind":"fact","summary":"Владелец любит джаз","basis":"reported"}"#,
+    )
+    .unwrap();
+    aurora_memory::remember(
+        &app,
+        &key,
+        aurora_memory::Initiator::OwnerConsole,
+        new,
+        None,
+    )
+    .await
+    .unwrap();
+    app.close().await;
+
+    // Верная память не мешает запуску.
+    system(&db, password.clone(), same_key(&key))
+        .run(tokio::time::sleep(Duration::from_millis(1200)))
+        .await
+        .unwrap();
+    let rows = instances(&db).await;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].2, Some(aurora_id));
+
+    // Администратор базы подменяет воспоминание: ядро не запускается.
+    sqlx::query("UPDATE memory.records SET summary = 'Владелец любит рэп'")
+        .execute(&admin_pool(&db).await)
+        .await
+        .unwrap();
+    let error = system(&db, password, key)
+        .run(no_start_expected())
+        .await
+        .unwrap_err();
+    assert_eq!(error.category(), ErrorCategory::Critical, "{error}");
+    assert_eq!(error.exit_code(), 70);
+    assert!(error.to_string().contains("целостность памяти"), "{error}");
     db.drop_database().await;
 }

@@ -21,6 +21,7 @@ workspace = true
 aurora-audit-chain = { version = "0.0.1", path = "../audit-chain" }
 aurora-identity = { version = "0.0.1", path = "../identity" }
 aurora-owner-auth = { version = "0.0.1", path = "../owner-auth" }
+aurora-memory = { version = "0.0.1", path = "../memory" }
 aurora-personality = { version = "0.0.1", path = "../personality" }
 aurora-secret = { version = "0.0.1", path = "../secret" }
 aurora-storage = { version = "0.0.1", path = "../storage" }

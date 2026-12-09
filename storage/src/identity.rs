@@ -103,7 +103,7 @@ fn validate_event(event: &EventRecord) -> Result<(), StorageError> {
 }
 
 /// Проверка формы подписанного события: номер, размер нагрузки, длины хеша и подписи, вид типа.
-/// Общая для областей с подписанной историей (`identity`, `personality`).
+/// Общая для областей с подписанной историей (`identity`, `personality`, `memory`).
 pub(crate) fn validate_event_shape(
     event: &EventRecord,
     max_payload_len: usize,

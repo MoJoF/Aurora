@@ -97,6 +97,7 @@ async fn run(command: &[&str]) -> Result<(), OpError> {
                         "aurora_id": copy.identity.as_ref().map(|m| m.aurora_id),
                         "identity_head_seq": copy.identity.as_ref().map(|m| m.head_seq),
                         "profile_version": copy.personality.as_ref().map(|m| m.head_seq),
+                        "memory_events": copy.memory.as_ref().map(|m| m.head_seq),
                         "verification": verification,
                         "deleted": copy.deleted,
                     })

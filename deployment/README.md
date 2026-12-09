@@ -11,10 +11,12 @@
 | `db-admin` | команды владельца (профиль `tools`) | postgres (999) | права администратора базы |
 | `identity-admin` | команды владельца для идентичности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `personality-admin` | команды владельца для личности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
+| `memory-admin` | команды владельца для памяти (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 
 Решения: ADR-0011 (контур управления), ADR-0013 и ADR-0014 (хранилище), ADR-0015 и ADR-0016 (идентичность),
-ADR-0017 и ADR-0018 (личность). Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`,
-`docs/08-infrastructure/STORAGE_V1.md`, `docs/03-identity-memory/IDENTITY_V1.md`, `docs/03-identity-memory/PERSONALITY_V1.md`.
+ADR-0017 и ADR-0018 (личность), ADR-0019 и ADR-0020 (память). Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`,
+`docs/08-infrastructure/STORAGE_V1.md`, `docs/03-identity-memory/IDENTITY_V1.md`, `docs/03-identity-memory/PERSONALITY_V1.md`,
+`docs/03-identity-memory/MEMORY_V1.md`.
 
 ## Первый запуск
 
@@ -84,6 +86,11 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 | История изменений личности | `$C --profile tools run --rm personality-admin history --limit 20` |
 | Проверка личности | `$C --profile tools run --rm personality-admin verify` |
 | Изменение личности владельцем | `$C --profile tools run --rm -T personality-admin change - --reason "<основание>" < change.json` (формат — `PERSONALITY_V1.md` §4; затем `$C restart aurora`) |
+| Поиск в памяти | `$C --profile tools run --rm memory-admin recall "<запрос>" [--kind fact] [--from 2026-01-01]` |
+| Запись воспоминания владельцем | `$C --profile tools run --rm -T memory-admin remember - --reason "<основание>" < memory.json` (формат — `MEMORY_V1.md` §2) |
+| Противоречия в памяти | `$C --profile tools run --rm memory-admin conflicts` |
+| Стирание содержания воспоминания (только владелец, необратимо) | `$C --profile tools run --rm memory-admin erase <id> --reason "<основание>"` |
+| Проверка памяти | `$C --profile tools run --rm memory-admin verify` |
 | Смена ключа Авроры | новый ключ — как в п. 4 первого запуска (в `$K`), затем `$C --profile tools run --rm -v "$K:/out" identity-admin rotate-key /out/identity_key --reason "<основание>"`, заменить `deployment/secrets/identity_key`, `$C up -d --force-recreate aurora` |
 
 - `migrate` перед изменением непустой базы создаёт и проверяет копию; без неё миграция не выполняется.
@@ -91,14 +98,18 @@ C="docker compose -f deployment/docker-compose.prod.yml"
   сохраняется как `aurora_before_restore_<время>`; вернуть её — переименованием, удалить — решение владельца.
 - `restore` не восстанавливает копию другой идентичности (или копию без идентичности) поверх базы, где
   идентичность есть. Если идентичности в базе нет (потеря данных), восстановление разрешено.
-- Проверка копии включает полную проверку истории идентичности и истории личности.
+- Проверка копии включает полную проверку истории идентичности, истории личности и памяти.
 - Восстановление копии с более короткой историей личности возвращает личность к прежней версии профиля
-  (в журнале — предупреждение).
-- Коды выхода `aurora-backup`, `aurora identity` и `aurora personality`: 0 — успех, 1 — отказ или проверка не пройдена,
+  (в журнале — предупреждение). То же для памяти: записанное после копии утрачивается, а содержание, стёртое
+  после копии, возвращается.
+- `erase` стирает содержание воспоминания только в рабочей базе: в созданных ранее резервных копиях оно
+  остаётся до их удаления по сроку хранения (`MEMORY_V1.md` §12).
+- Коды выхода `aurora-backup`, `aurora identity`, `aurora personality` и `aurora memory`: 0 — успех, 1 — отказ или проверка не пройдена,
   2 — неверная команда, 78 — параметры или секреты, 70 — прочее.
 - Если ядро не запускается с кодом 70 и сообщением о целостности идентичности или о ключе, —
   `identity-admin verify` назовёт нарушение. Автоматического исправления нет: восстановление из проверенной
-  копии или правильный ключ. Для личности — то же с `personality-admin verify`.
+  копии или правильный ключ. Для личности и памяти — то же с
+  `personality-admin verify` и `memory-admin verify`.
 
 ## Управление и аварийная остановка
 
