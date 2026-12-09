@@ -197,5 +197,10 @@ mod tests {
     fn embedded_migrations_are_present() {
         assert!(expected_version() >= 1);
         assert!(MIGRATOR.iter().all(|m| !m.checksum.is_empty()));
+        // Контрольная сумма зависит от байтов файла: CRLF (Windows) дал бы другую сумму, чем LF (Linux).
+        assert!(
+            MIGRATOR.iter().all(|m| !m.sql.as_str().contains('')),
+            "миграции должны храниться с окончаниями строк LF (.gitattributes)"
+        );
     }
 }
