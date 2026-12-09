@@ -2,7 +2,7 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
-## 2026-12-09 — PHASE-08 (ветка `phase-08/continuity`, PR ждёт слияния)
+## 2026-12-09 — PHASE-08 (PR #10, слит)
 
 - **IDENTITY** — спецификация `CONTINUITY_V1.md`; технические решения — ADR-0021.
 - **STORAGE** — `Database::begin_consistent` (`REPEATABLE READ`); все операции идентичности, личности и памяти
