@@ -1,0 +1,5 @@
+# Файлы, исполняемые в Linux (контейнер, CI), всегда хранятся и извлекаются с LF:
+# CRLF ломает продолжения строк в Dockerfile и скрипты оболочки.
+*.sh        text eol=lf
+Dockerfile  text eol=lf
+*.toml      text eol=lf
