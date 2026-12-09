@@ -199,7 +199,7 @@ mod tests {
         assert!(MIGRATOR.iter().all(|m| !m.checksum.is_empty()));
         // Контрольная сумма зависит от байтов файла: CRLF (Windows) дал бы другую сумму, чем LF (Linux).
         assert!(
-            MIGRATOR.iter().all(|m| !m.sql.as_str().contains('')),
+            MIGRATOR.iter().all(|m| !m.sql.as_str().contains('\r')),
             "миграции должны храниться с окончаниями строк LF (.gitattributes)"
         );
     }

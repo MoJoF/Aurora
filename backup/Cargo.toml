@@ -1,0 +1,32 @@
+[package]
+name = "aurora-backup"
+description = "Резервное копирование, проверка и восстановление базы Авроры; миграции по команде владельца"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "aurora-backup"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+aurora-audit-chain = { version = "0.0.1", path = "../audit-chain" }
+aurora-secret = { version = "0.0.1", path = "../secret" }
+aurora-storage = { version = "0.0.1", path = "../storage" }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha2 = "0.11.0"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "process", "time", "signal", "io-util", "fs"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "env-filter", "std"] }
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

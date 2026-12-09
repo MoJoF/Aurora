@@ -48,6 +48,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurora-backup"
+version = "0.0.1"
+dependencies = [
+ "aurora-audit-chain",
+ "aurora-secret",
+ "aurora-storage",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tempfile",
+ "thiserror",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
+]
+
+[[package]]
 name = "aurora-core"
 version = "0.0.1"
 dependencies = [
