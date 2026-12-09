@@ -13,8 +13,8 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0004 | Cargo workspace, крейт `aurora-core`, бинарник `aurora` | DEVELOPMENT | HIGH | COMPLETED | `scripts/check.ps1`: fmt, clippy `-D warnings`, 1 тест — пройдены; `cargo run` выводит версию |
 | TASK-0005 | Отделение конфигурации и секретов от кода | SECURITY | HIGH | COMPLETED | `.gitignore` (исключены `.env*`, ключи), `.env.example`, `configs/README.md` |
 | TASK-0006 | Локальный PostgreSQL через Docker Compose | INFRASTRUCTURE | MEDIUM | REVIEW | `docker compose config` проверен (пароль обязателен, порт только на 127.0.0.1). Контейнер не запускался — понадобится в PHASE-04 |
-| TASK-0008 | Коммит результатов PHASE-00 и стратегия ветвления | DEVELOPMENT | HIGH | REVIEW | ADR-0006. Работа закоммичена в ветку `phase-00/project-setup`; ждёт push и PR в `main` |
-| TASK-0009 | Базовый CI | DEVELOPMENT | MEDIUM | REVIEW | ADR-0007, `.github/workflows/ci.yml`. Локальный аналог проверок пройден; запуск на GitHub ещё не проверен (нужен push) |
+| TASK-0008 | Коммит результатов PHASE-00 и стратегия ветвления | DEVELOPMENT | HIGH | REVIEW | ADR-0006. Ветка `phase-00/project-setup` отправлена, открыт PR #1 в `main`; ждёт слияния владельцем |
+| TASK-0009 | Базовый CI | DEVELOPMENT | MEDIUM | COMPLETED | ADR-0007. Прогон 48274694234 в PR #1: ubuntu-latest и windows-latest — pass; по логам выполнены fmt, clippy, test (1 passed) |
 | TASK-0010 | Подтверждение ADR-0005 (монолит + отдельный guardian) | ARCHITECTURE | HIGH | COMPLETED | Утверждено владельцем 2026-12-09 |
 | TASK-0013 | Обновить реестр в `docs/10-project-management/PROJECT_STATUS.md` (DR-002) | ADMINISTRATIVE | LOW | BACKLOG | |
 

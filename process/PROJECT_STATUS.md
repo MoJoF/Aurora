@@ -12,7 +12,7 @@
 
 | Фаза | Статус | Комментарий |
 |---|---|---|
-| PHASE-00 Подготовка проекта | REVIEW | Закоммичено в `phase-00/project-setup`; осталось: push, проверка CI на GitHub, слияние в `main` |
+| PHASE-00 Подготовка проекта | REVIEW | PR #1 открыт, CI зелёный на Linux и Windows; осталось слияние в `main` владельцем |
 | PHASE-01 Базовый каркас | READY | ADR-0005 утверждён, задачи готовы к работе |
 | PHASE-02 … | PLANNED | |
 
@@ -34,7 +34,7 @@ Windows 10, Rust 1.100.1 (stable-msvc), Docker 29.6.2, Git 2.52, Go 1.27.4, Pyth
 
 ## Требуется решение владельца
 
-1. Разрешить push ветки `phase-00/project-setup` на GitHub и создание Pull Request в `main`.
+1. Просмотреть и слить PR #1 (https://github.com/MoJoF/Aurora/pull/1).
 2. Включить защиту ветки `main` в настройках GitHub (обязательный CI перед слиянием) — по желанию.
 
 ADR-0005, ADR-0006, ADR-0007 утверждены 2026-12-09.
