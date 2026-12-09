@@ -126,11 +126,12 @@ chmod 755 "$WORK"
 chmod 644 "$WORK/test.toml"
 
 # Поддельная модель: на каждое соединение — один ответ в формате OpenAI; полученный запрос сохраняется в
-# /tmp/request.<n>. Ответ — ASCII (русский текст — экранированием JSON), чтобы длина в байтах была точной.
+# /tmp/request.<n>. Content-Length — в байтах (`wc -c`): `${#body}` в UTF-8-локали считает символы.
 start_model() {
-  local body response
+  local body length response
   body='{"id":"e2e","object":"chat.completion","model":"local-e2e-model","choices":[{"index":0,"message":{"role":"assistant","content":"Ты любишь джаз."},"finish_reason":"stop"}],"usage":{"prompt_tokens":1000,"completion_tokens":100,"total_tokens":1100}}'
-  response=$'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: '"${#body}"$'\r\n\r\n'"$body"
+  length=$(printf "%s" "$body" | wc -c)
+  response=$'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: '"${length// /}"$'\r\n\r\n'"$body"
   docker run -d --name "$MODEL" --network "$NET" -e RESPONSE="$response" alpine:3 \
     sh -c 'i=0; while true; do i=$((i+1)); printf "%s" "$RESPONSE" | nc -l -p 8080 > /tmp/request.$i; done' >/dev/null
 }
