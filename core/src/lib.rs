@@ -19,6 +19,7 @@ pub mod launcher;
 pub mod lifecycle;
 pub mod logging;
 pub mod manifest;
+pub mod secret;
 pub mod security;
 pub mod state;
 

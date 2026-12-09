@@ -2,7 +2,27 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
-## 2026-12-09 — PHASE-02 (ветка `phase-02/core`, на проверке)
+## 2026-12-09 — PHASE-03 (ветка `phase-03/security`, на проверке)
+
+- **SECURITY** — спецификации `EMERGENCY_STOP_PROTOCOL.md` (TASK-0012) и `AUTHORIZATION_PROCESS.md` (TASK-0017);
+  решения владельца — ADR-0011, технические — ADR-0012.
+- **SECURITY** — крейт `aurora-owner-auth`: подписанные Ed25519 команды владельца (узел, срок ≤ 5 минут,
+  UUIDv7), строгая проверка, кэш повторов, формат ответа.
+- **SECURITY** — крейт `aurora-audit-chain`: журнал JSONL с цепочкой SHA-256, проверка, сохранение повреждённого
+  журнала.
+- **SECURITY** — `aurora-guardian`: родитель процесса ядра от другого пользователя ОС; аварийная остановка
+  LEVEL 3 (блокировка сохраняется до остановки, SIGTERM → SIGKILL, группа процессов, все процессы uid ядра),
+  снятие блокировки, приём и хранение аудита ядра через unix-сокет.
+- **SECURITY** — `aurora-admin`: генерация ключей, подписанные команды guardian и ядру.
+- **CORE** — Permission Manager: неизменяемые ограничения, запрет по умолчанию, аудит до выполнения,
+  `Authorized<T>` для `ControlHandle::send`; административный канал (`system.status`, `component.*`);
+  тип `Secret` и загрузка секретов из `<ИМЯ>_FILE`.
+- **CONFIG** — секции `[audit]` и `[admin]`; staging/production требуют аудит через guardian и журналы JSON.
+- **INFRASTRUCTURE** — образ: tini → guardian → aurora (uid 10001), capabilities KILL/SETUID/SETGID, порты только
+  на 127.0.0.1; `scripts/guardian-e2e.sh` в CI.
+- **TESTING** — 172 теста на Linux (Windows: 151, часть тестов только для Unix) и сквозная проверка в контейнере.
+
+## 2026-12-09 — PHASE-02 (PR #3, слит)
 
 - **CORE** — Dependency Manager: метод `Component::dependencies`, вычисление порядка запуска, обнаружение
   отсутствующих зависимостей и циклов до вызова любого компонента; ошибка состава даёт код выхода 78.

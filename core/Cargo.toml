@@ -28,6 +28,7 @@ toml = "1.2.3"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "env-filter", "ansi", "std"] }
 uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
+zeroize = "1.9.2"
 
 [dev-dependencies]
 # Управляемое время в тестах наблюдения (только для тестов).
