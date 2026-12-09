@@ -52,6 +52,7 @@ name = "aurora-backup"
 version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
+ "aurora-identity",
  "aurora-secret",
  "aurora-storage",
  "serde",

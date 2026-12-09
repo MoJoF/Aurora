@@ -9,9 +9,11 @@
 | `aurora` | guardian → ядро | root (KILL, SETUID, SETGID) → 10001 | `127.0.0.1:7070`, `127.0.0.1:7071` |
 | `backup` | плановые копии и их проверка | postgres (999) | свой том `backups`, роль `aurora_backup` (только чтение) |
 | `db-admin` | команды владельца (профиль `tools`) | postgres (999) | права администратора базы |
+| `identity-admin` | команды владельца для идентичности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 
-Решения: ADR-0011 (контур управления), ADR-0013 и ADR-0014 (хранилище). Протоколы:
-`docs/07-security/EMERGENCY_STOP_PROTOCOL.md`, `docs/08-infrastructure/STORAGE_V1.md`.
+Решения: ADR-0011 (контур управления), ADR-0013 и ADR-0014 (хранилище), ADR-0015 и ADR-0016 (идентичность).
+Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`, `docs/08-infrastructure/STORAGE_V1.md`,
+`docs/03-identity-memory/IDENTITY_V1.md`.
 
 ## Первый запуск
 
@@ -22,8 +24,9 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 ```
 
 1. **Ключ владельца** — на своём компьютере: `aurora-admin keygen --id owner-2026 --out owner.key`.
-2. **`deployment/guardian.toml`** — по образцу `guardian/README.md`, с открытым ключом. В `[aurora] env` должен быть
-   `AURORA_DB_PASSWORD_FILE = "/run/secrets/db_app_password"`. Владелец файла — root, права 644.
+2. **`deployment/guardian.toml`** — по образцу `guardian/README.md`, с открытым ключом. В `[aurora] env` должны быть
+   `AURORA_DB_PASSWORD_FILE = "/run/secrets/db_app_password"` и
+   `AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key"`. Владелец файла — root, права 644.
 3. **Секреты** — три пароля, у каждого — группа контейнеров, которым он нужен (права 440: группе — только чтение,
    остальным — ничего; иначе программы откажутся их читать):
 
@@ -38,14 +41,28 @@ C="docker compose -f deployment/docker-compose.prod.yml"
    ```
 
    Пароли ролей — не короче 16 печатных символов ASCII. Каталог `secrets/` в Git не попадает.
-4. **База и схема:**
+4. **Ключ Авроры** (`IDENTITY_V1.md` §4). Им подписывается история идентичности; без него ядро не запустится:
+
+   ```sh
+   $C build aurora
+   K=$(mktemp -d) && sudo chown 10001 "$K"
+   $C --profile tools run --rm -v "$K:/out" identity-admin keygen /out/identity_key
+   sudo install -o root -g 10001 -m 440 "$K/identity_key" deployment/secrets/identity_key
+   ```
+
+   **Сохраните копию `$K/identity_key` вне сервера** (компьютер владельца, офлайн-носитель), затем
+   `sudo rm -rf "$K"`. В резервные копии базы ключ не входит; восстановление потерянного ключа — TBD (TASK-0057).
+5. **База, схема и идентичность:**
 
    ```sh
    $C up -d postgres
    $C --profile tools run --rm db-admin migrate          # схема; к пустой базе — без копии
    $C --profile tools run --rm db-admin provision-roles  # вход ролям aurora_app и aurora_backup
+   $C --profile tools run --rm identity-admin init --reason "первый запуск"   # один раз
    $C up -d --build
    ```
+
+   Ядро идентичность не создаёт: без неё оно завершается с кодом 78 и сообщением о `aurora identity init`.
 
 ## Команды владельца
 
@@ -57,12 +74,21 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 | Проверка целостности (каталог, файлы копий, схема) | `$C --profile tools run --rm db-admin check` |
 | Обновление с новыми миграциями | `$C up -d --build backup`, `$C stop aurora`, `$C --profile tools run --rm db-admin migrate`, `$C up -d --build aurora` |
 | Восстановление | `$C stop aurora`, `$C --profile tools run --rm db-admin restore <id>`, `$C start aurora` |
+| Идентичность | `$C --profile tools run --rm identity-admin show` |
+| Проверка идентичности и ключа | `$C --profile tools run --rm identity-admin verify` |
+| Смена ключа Авроры | новый ключ — как в п. 4 первого запуска (в `$K`), затем `$C --profile tools run --rm -v "$K:/out" identity-admin rotate-key /out/identity_key --reason "<основание>"`, заменить `deployment/secrets/identity_key`, `$C up -d --force-recreate aurora` |
 
 - `migrate` перед изменением непустой базы создаёт и проверяет копию; без неё миграция не выполняется.
 - `restore` принимает только проверенную копию и отказывает, пока ядро подключено к базе. Прежняя база
   сохраняется как `aurora_before_restore_<время>`; вернуть её — переименованием, удалить — решение владельца.
-- Коды выхода `aurora-backup`: 0 — успех, 1 — отказ или проверка не пройдена, 2 — неверная команда,
-  78 — параметры или секреты, 70 — прочее.
+- `restore` не восстанавливает копию другой идентичности (или копию без идентичности) поверх базы, где
+  идентичность есть. Если идентичности в базе нет (потеря данных), восстановление разрешено.
+- Проверка копии включает полную проверку истории идентичности.
+- Коды выхода `aurora-backup` и `aurora identity`: 0 — успех, 1 — отказ или проверка не пройдена,
+  2 — неверная команда, 78 — параметры или секреты, 70 — прочее.
+- Если ядро не запускается с кодом 70 и сообщением о целостности идентичности или о ключе, —
+  `identity-admin verify` назовёт нарушение. Автоматического исправления нет: восстановление из проверенной
+  копии или правильный ключ.
 
 ## Управление и аварийная остановка
 
@@ -79,3 +105,4 @@ aurora-admin core status --key owner.key --node aurora-vps-1
 - Копии хранятся на том же сервере (том `backups`): при потере сервера теряются и они. Внешнее хранилище и
   шифрование копий — TASK-0049, после выбора провайдера владельцем.
 - Соединение с базой не шифруется: база доступна только во внутренней сети Docker на этом узле.
+- Потеря или компрометация ключа Авроры пока не восстанавливается процедурой (TASK-0057): храните копию ключа.

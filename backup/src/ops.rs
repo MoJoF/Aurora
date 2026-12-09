@@ -15,7 +15,9 @@ use sqlx::{AssertSqlSafe, Connection as _, PgConnection};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use crate::catalog::{self, BackupKind, COPIES_DIR, Catalog, CatalogLock, Event, Verification};
+use crate::catalog::{
+    self, BackupKind, COPIES_DIR, Catalog, CatalogLock, Event, IdentityMark, Verification,
+};
 use crate::pg::{self, Endpoint, IsolatedInstance, PgError, Tools};
 use crate::settings::{self, Settings};
 
@@ -248,6 +250,7 @@ impl Backup {
             .await?;
         let row_counts = pg::table_counts(&mut tx).await?;
         let schema_version = pg::schema_version(&mut tx).await?;
+        let identity = identity_mark(&mut tx).await?;
         let dumped = self.tools.dump(&endpoint, &snapshot, &partial).await;
         tx.commit().await?;
         conn.close().await?;
@@ -269,9 +272,17 @@ impl Backup {
             schema_version,
             program_version: env!("CARGO_PKG_VERSION").to_owned(),
             row_counts,
+            identity: identity.clone(),
             at_unix: now_unix(),
         })?;
-        info!(backup_id = %id, ?kind, size_bytes, schema_version, "копия создана");
+        info!(
+            backup_id = %id,
+            ?kind,
+            size_bytes,
+            schema_version,
+            aurora_id = ?identity.as_ref().map(|m| m.aurora_id),
+            "копия создана"
+        );
         Ok(id)
     }
 
@@ -437,6 +448,12 @@ impl Backup {
         };
 
         let endpoint = self.endpoint(credentials);
+        // Данные с другим идентификатором не смешиваются (IDENTITY_V1.md §7, IDENTITY.md §16).
+        let mut working = PgConnection::connect_with(&endpoint.options()).await?;
+        let current = identity_mark(&mut working).await?;
+        working.close().await?;
+        check_restore_identity(current.as_ref(), copy.identity.as_ref())?;
+
         let maintenance = endpoint.with_database("postgres");
         let mut admin = PgConnection::connect_with(&maintenance.options()).await?;
         let sessions: i64 = sqlx::query_scalar(
@@ -729,7 +746,86 @@ async fn compare_restored(
         )));
     }
     let counts = pg::table_counts(conn).await?;
-    Ok(compare_counts(&copy.row_counts, &counts))
+    if let Err(reason) = compare_counts(&copy.row_counts, &counts) {
+        return Ok(Err(reason));
+    }
+    check_restored_identity(conn, copy.identity.as_ref()).await
+}
+
+/// Отметка идентичности в базе: `aurora_id` и последнее событие истории. `None` — идентичности нет.
+async fn identity_mark(conn: &mut PgConnection) -> Result<Option<IdentityMark>, OpError> {
+    Ok(aurora_storage::identity::read_all(conn)
+        .await?
+        .map(|(record, _)| IdentityMark {
+            aurora_id: record.aurora_id,
+            head_seq: record.head_seq,
+            head_hash: aurora_identity::event::hex(&record.head_hash),
+        }))
+}
+
+/// Проверка идентичности в восстановленной копии (`IDENTITY_V1.md` §7): полная проверка истории и
+/// совпадение с отметкой каталога, сделанной в момент создания копии.
+async fn check_restored_identity(
+    conn: &mut PgConnection,
+    expected: Option<&IdentityMark>,
+) -> Result<Result<(), String>, OpError> {
+    let restored = aurora_storage::identity::read_all(conn).await?;
+    Ok(match (expected, restored) {
+        (None, None) => Ok(()),
+        (None, Some(_)) => Err("в копии есть идентичность, не отмеченная в каталоге".into()),
+        (Some(_), None) => Err("в копии нет идентичности, отмеченной в каталоге".into()),
+        (Some(mark), Some((record, events))) => match aurora_identity::verify(&record, &events) {
+            Err(e) => Err(format!("идентичность в копии не прошла проверку: {e}")),
+            Ok(identity) => {
+                let actual = IdentityMark {
+                    aurora_id: identity.aurora_id,
+                    head_seq: identity.head.seq,
+                    head_hash: aurora_identity::event::hex(&identity.head.hash),
+                };
+                if &actual == mark {
+                    Ok(())
+                } else {
+                    Err(format!(
+                        "идентичность в копии не совпадает с каталогом: {actual:?} вместо {mark:?}"
+                    ))
+                }
+            }
+        },
+    })
+}
+
+/// Восстановление не может заменить одну идентичность другой. Если идентичности в рабочей базе нет
+/// (потеря данных или база до PHASE-05), восстановление разрешено.
+fn check_restore_identity(
+    current: Option<&IdentityMark>,
+    copy: Option<&IdentityMark>,
+) -> Result<(), OpError> {
+    let Some(current) = current else {
+        return Ok(());
+    };
+    match copy {
+        Some(copy) if copy.aurora_id == current.aurora_id => {
+            if copy.head_seq < current.head_seq {
+                warn!(
+                    aurora_id = %current.aurora_id,
+                    copy_head_seq = copy.head_seq,
+                    current_head_seq = current.head_seq,
+                    "история идентичности в копии короче текущей: прежняя база сохраняется, \
+                     ядру понадобится ключ, действовавший на момент копии"
+                );
+            }
+            Ok(())
+        }
+        Some(copy) => Err(OpError::Refused(format!(
+            "копия принадлежит другой идентичности ({}), а рабочая база — {}: \
+             данные разных идентичностей не смешиваются",
+            copy.aurora_id, current.aurora_id
+        ))),
+        None => Err(OpError::Refused(format!(
+            "в копии нет идентичности, а в рабочей базе есть ({}): восстановление удалило бы её",
+            current.aurora_id
+        ))),
+    }
 }
 
 fn compare_counts(
@@ -759,6 +855,31 @@ fn compare_counts(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn mark(aurora_id: Uuid, head_seq: i64) -> IdentityMark {
+        IdentityMark {
+            aurora_id,
+            head_seq,
+            head_hash: "ab".repeat(32),
+        }
+    }
+
+    #[test]
+    fn restore_never_replaces_one_identity_with_another() {
+        let aurora = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        // Рабочая база без идентичности (потеря данных, база до PHASE-05): разрешено.
+        assert!(check_restore_identity(None, None).is_ok());
+        assert!(check_restore_identity(None, Some(&mark(aurora, 1))).is_ok());
+        // Та же идентичность, в том числе более ранняя история: разрешено.
+        assert!(check_restore_identity(Some(&mark(aurora, 2)), Some(&mark(aurora, 2))).is_ok());
+        assert!(check_restore_identity(Some(&mark(aurora, 3)), Some(&mark(aurora, 1))).is_ok());
+        // Другая идентичность или копия без идентичности поверх существующей: отказ.
+        for copy in [Some(mark(other, 1)), None] {
+            let error = check_restore_identity(Some(&mark(aurora, 1)), copy.as_ref()).unwrap_err();
+            assert_eq!(error.exit_code(), 1, "{error}");
+        }
+    }
 
     #[test]
     fn counts_comparison_reports_differences() {

@@ -16,6 +16,7 @@
 | `audit-chain/` | Журналы с цепочкой хешей (аудит, каталог копий) |
 | `secret/` | Секреты: значение без вывода в журналы, загрузка из файла |
 | `storage/` | Слой хранения `aurora-storage`: PostgreSQL, миграции, Data Access Layer |
+| `identity/` | Идентичность `aurora-identity`: ключ Авроры, подписанная история, проверка целостности |
 | `backup/` | `aurora-backup`: резервные копии, проверка, восстановление, миграции владельцем |
 | `configs/` | Конфигурация по окружениям (без секретов) |
 | `deployment/` | Docker Compose и развёртывание |
@@ -38,7 +39,7 @@ cargo build -p aurora-admin
 docker build -f deployment/Dockerfile -t aurora:dev .
 bash scripts/guardian-e2e.sh aurora:dev target/debug/aurora-admin.exe
 
-# Хранилище и резервирование: миграции, копия, проверка, восстановление (Git Bash)
+# Хранилище, резервирование и идентичность: миграции, идентичность, копия, проверка, восстановление (Git Bash)
 docker build -f deployment/Dockerfile --target backup -t aurora-backup:dev .
 bash scripts/storage-e2e.sh aurora:dev aurora-backup:dev
 
@@ -49,14 +50,19 @@ cargo test --workspace --all-features
 # PostgreSQL для разработки (нужен .env, см. .env.example)
 copy .env.example .env   # затем задать пароли
 docker compose --env-file .env -f deployment/docker-compose.dev.yml up -d
+
+# Ядро с базой требует идентичность (docs/03-identity-memory/IDENTITY_V1.md): ключ вне репозитория
+cargo run --bin aurora -- identity keygen $env:USERPROFILE\aurora-dev\identity_key
+$env:AURORA_IDENTITY_KEY_FILE = "$env:USERPROFILE\aurora-dev\identity_key"
+cargo run --bin aurora -- identity init     # один раз; затем запуск ядра как обычно
 ```
 
 Рабочий запуск на сервере, секреты, резервирование и команды владельца — `deployment/README.md`.
 
 ## Состояние
 
-Реализованы каркас (PHASE-01), центральное ядро (PHASE-02), безопасность и контроль владельца (PHASE-03);
-идёт PHASE-04 — слой хранения и резервирование. Функциональность личности, памяти и интеллекта ещё не
-реализована — см. `process/PROJECT_STATUS.md`.
+Реализованы каркас (PHASE-01), центральное ядро (PHASE-02), безопасность и контроль владельца (PHASE-03),
+слой хранения и резервирование (PHASE-04); идёт PHASE-05 — идентичность Авроры. Функциональность личности,
+памяти и интеллекта ещё не реализована — см. `process/PROJECT_STATUS.md`.
 
 Коды выхода `aurora`: `0` — штатное завершение, `78` — ошибка конфигурации, `70` — прочие ошибки.

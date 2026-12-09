@@ -94,6 +94,8 @@ async fn run(command: &[&str]) -> Result<(), OpError> {
                         "created_unix": copy.created_unix,
                         "size_bytes": copy.size_bytes,
                         "schema_version": copy.schema_version,
+                        "aurora_id": copy.identity.as_ref().map(|m| m.aurora_id),
+                        "identity_head_seq": copy.identity.as_ref().map(|m| m.head_seq),
                         "verification": verification,
                         "deleted": copy.deleted,
                     })
