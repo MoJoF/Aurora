@@ -213,6 +213,18 @@ pub struct AdminConfig {
     pub listen: Option<std::net::SocketAddr>,
 }
 
+/// Секция `[communication]`: внутренний API каналов (`COMMUNICATION_V1.md` §3, §10). Порт слушается во
+/// внутренней сети Docker и на узел не публикуется; токен канала — секрет `AURORA_CHANNEL_WEB_TOKEN`
+/// (`AURORA_CHANNEL_WEB_TOKEN_FILE`), в конфигурации его нет.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+pub struct CommunicationConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub listen: Option<std::net::SocketAddr>,
+}
+
 /// Секция `[database]`: подключение ядра к PostgreSQL (`STORAGE_V1.md` §9).
 /// Пароль роли — секрет `AURORA_DB_PASSWORD` (`AURORA_DB_PASSWORD_FILE`), в конфигурации его нет.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -274,6 +286,9 @@ pub struct CoreConfig {
     /// Интеллектуальный слой — реестр моделей (`AI_GATEWAY_V1.md` §3). Нет секции — слой выключен.
     #[serde(default)]
     pub ai: aurora_ai::AiConfig,
+    /// Канал общения: внутренний API каналов (`COMMUNICATION_V1.md` §3). Нет секции — выключен.
+    #[serde(default)]
+    pub communication: CommunicationConfig,
 }
 
 /// Ошибка конфигурации.
@@ -451,6 +466,26 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
         return Err(invalid(
             "ai.enabled",
             "интеллектуальному слою нужна база данных (журнал обращений): database.enabled = true",
+        ));
+    }
+    if config.communication.enabled {
+        // Ответ Авроры — через интеллектуальный слой; без него каналу нечего делать (COMMUNICATION_V1.md §5).
+        if !config.ai.enabled {
+            return Err(invalid(
+                "communication.enabled",
+                "каналу общения нужен интеллектуальный слой: ai.enabled = true",
+            ));
+        }
+        if config.communication.listen.is_none() {
+            return Err(invalid(
+                "communication.listen",
+                "не задан адрес внутреннего API каналов",
+            ));
+        }
+    } else if config.communication.listen.is_some() {
+        return Err(invalid(
+            "communication.listen",
+            "адрес задан, но канал выключен: communication.enabled = false",
         ));
     }
     // Безопасная конфигурация рабочих окружений (TASK-0040).
@@ -739,6 +774,41 @@ price_input_per_mtok = "0.30"
 price_input_cached_per_mtok = "0.006"
 price_output_per_mtok = "1.20"
 "#;
+
+    #[test]
+    fn communication_section_rules() {
+        let dev = |text: &str| parse(text, &path(), Environment::Development);
+        assert!(
+            !dev(VALID)
+                .unwrap_or_else(|e| panic!("{e}"))
+                .communication
+                .enabled
+        );
+        let with_db = VALID.replace(DB_DISABLED, DB_ENABLED);
+        let with_ai = format!("{with_db}\n[ai]\nenabled = true\n{AI_MODEL}");
+        let on = "\n[communication]\nenabled = true\nlisten = \"0.0.0.0:7080\"\n";
+        let cfg = dev(&format!("{with_ai}{on}")).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(
+            cfg.communication.listen,
+            Some("0.0.0.0:7080".parse().unwrap_or_else(|e| panic!("{e}")))
+        );
+        for (text, field) in [
+            (format!("{with_db}{on}"), "communication.enabled"),
+            (
+                format!("{with_ai}\n[communication]\nenabled = true\n"),
+                "communication.listen",
+            ),
+            (
+                format!("{with_ai}\n[communication]\nlisten = \"0.0.0.0:7080\"\n"),
+                "communication.listen",
+            ),
+        ] {
+            match dev(&text) {
+                Err(ConfigError::Invalid { field: got, .. }) => assert_eq!(got, field, "{text}"),
+                other => panic!("ожидалась ошибка {field}: {other:?}"),
+            }
+        }
+    }
 
     #[test]
     fn ai_section_rules() {

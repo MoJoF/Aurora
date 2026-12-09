@@ -11,6 +11,7 @@
 pub mod admin;
 pub mod ai;
 pub mod ai_admin;
+pub mod communication;
 pub mod component;
 pub mod config;
 pub mod continuity;
