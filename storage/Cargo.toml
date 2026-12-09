@@ -1,0 +1,31 @@
+[package]
+name = "aurora-storage"
+description = "Слой хранения Авроры: Database Manager, миграции, Data Access Layer (PostgreSQL)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Помощник интеграционных тестов: временная база на настоящем PostgreSQL (только для тестов).
+testing = []
+
+[dependencies]
+base64 = "0.23.1"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+pbkdf2 = "0.13.0"
+sha2 = "0.11.0"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["time", "sync"] }
+tracing = "0.1.44"
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros"] }

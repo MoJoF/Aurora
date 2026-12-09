@@ -32,3 +32,15 @@ sink = "guardian"
 # Узел и открытые ключи владельца передаёт guardian (AURORA_NODE, AURORA_OWNER_KEYS).
 enabled = true
 listen = "0.0.0.0:7071"
+
+[database]
+# PostgreSQL во внутренней сети Docker (STORAGE_V1.md §9). Пароль роли — секрет AURORA_DB_PASSWORD_FILE.
+enabled = true
+host = "postgres"
+port = 5432
+name = "aurora"
+user = "aurora_app"
+max_connections = 4
+# Ожидание базы при запуске, секунды; меньше shutdown.component_timeout_secs.
+connect_timeout_secs = 20
+statement_timeout_secs = 30

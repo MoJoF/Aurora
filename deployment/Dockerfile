@@ -21,11 +21,14 @@ COPY audit-chain/Cargo.toml audit-chain/Cargo.toml
 COPY guardian/Cargo.toml guardian/Cargo.toml
 COPY admin/Cargo.toml admin/Cargo.toml
 COPY secret/Cargo.toml secret/Cargo.toml
-RUN for crate in core owner-auth audit-chain guardian admin secret; do \
+COPY storage/Cargo.toml storage/Cargo.toml
+# Миграции встраиваются в двоичные файлы при компиляции.
+COPY storage/migrations storage/migrations
+RUN for crate in core owner-auth audit-chain guardian admin secret storage; do \
       mkdir -p $crate/src && echo 'fn main() {}' > $crate/src/main.rs && touch $crate/src/lib.rs; \
     done \
  && cargo build --release --locked -p aurora-core -p aurora-guardian \
- && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src
+ && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src
 
 COPY core/src core/src
 COPY owner-auth/src owner-auth/src
@@ -33,8 +36,9 @@ COPY audit-chain/src audit-chain/src
 COPY guardian/src guardian/src
 COPY admin/src admin/src
 COPY secret/src secret/src
+COPY storage/src storage/src
 # Обновляем время изменения, чтобы cargo пересобрал крейты после заглушек.
-RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src -name '*.rs' -exec touch {} + \
+RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src -name '*.rs' -exec touch {} + \
  && cargo build --release --locked -p aurora-core -p aurora-guardian
 
 # ---- Выполнение ----

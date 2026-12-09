@@ -32,3 +32,11 @@ file_path = "data/audit/core-audit.jsonl"
 # Административный канал подписанных команд владельца. Узел и ключи передаёт guardian
 # (AURORA_NODE, AURORA_OWNER_KEYS); при запуске без guardian канал выключен.
 enabled = false
+
+[database]
+# Локальный PostgreSQL: deployment/docker-compose.dev.yml. Пароль роли — AURORA_DB_PASSWORD(_FILE), не здесь.
+enabled = false
+host = "127.0.0.1"
+port = 5432
+name = "aurora_dev"
+user = "aurora_app"

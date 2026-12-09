@@ -101,11 +101,11 @@ fn run(path: PathBuf) -> ExitCode {
         };
         info!(node = %config.node, address = %config.listen, "aurora-guardian запущен");
         // Приём аудита ядра открывается до запуска aurora (ADR-0012).
-        if let Some(socket) = config.audit_socket.clone() {
-            if let Err(e) = start_audit_server(&socket, &config.state_dir) {
-                error!(socket = %socket.display(), error = %e, "не удалось открыть приём аудита ядра");
-                return EXIT_INTERNAL;
-            }
+        if let Some(socket) = config.audit_socket.clone()
+            && let Err(e) = start_audit_server(&socket, &config.state_dir)
+        {
+            error!(socket = %socket.display(), error = %e, "не удалось открыть приём аудита ядра");
+            return EXIT_INTERNAL;
         }
         let guardian = match Guardian::start(config) {
             Ok(guardian) => guardian,

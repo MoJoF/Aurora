@@ -13,7 +13,9 @@ use aurora_core::admin::{self, AdminService};
 use aurora_core::config::{
     self, ConfigError, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT,
 };
+use aurora_core::secret;
 use aurora_core::security::audit;
+use aurora_core::storage::{self, StorageComponent, StorageSettings};
 use aurora_core::{
     COMPONENT_NAME, CoreConfig, CoreError, Environment, Launcher, LauncherSettings,
     PermissionManager, VERSION, logging,
@@ -57,6 +59,7 @@ fn run() -> Result<(), CoreError> {
     let result = runtime.block_on(async {
         let mut launcher = Launcher::new(LauncherSettings::from_config(&config));
         // Компоненты подсистем добавляются здесь по мере их реализации.
+        add_storage(&config, &mut launcher)?;
 
         // Аудит и авторизация (PHASE-03): без аудита защищённые операции невозможны.
         let audit = audit::open(
@@ -74,6 +77,24 @@ fn run() -> Result<(), CoreError> {
         error!(error = %e, error_code = e.category().code(), "{COMPONENT_NAME} завершился с ошибкой");
     }
     result
+}
+
+/// Добавляет компонент хранения, если база включена. Пароль — только из секрета (`STORAGE_V1.md` §9).
+fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreError> {
+    let node = std::env::var(admin::ENV_NODE).unwrap_or_else(|_| storage::DEFAULT_NODE.to_owned());
+    let Some(settings) = StorageSettings::from_config(config, &node)? else {
+        info!("база данных отключена (database.enabled = false)");
+        return Ok(());
+    };
+    let password = secret::load(storage::ENV_DB_PASSWORD, |name| std::env::var(name).ok())?;
+    let component =
+        StorageComponent::new(settings, password).map_err(|source| CoreError::Component {
+            component: aurora_core::ComponentId::new(storage::COMPONENT_ID)
+                .unwrap_or_else(|_| unreachable!("идентификатор-константа корректен")),
+            operation: "create",
+            source,
+        })?;
+    launcher.add(Box::new(component))
 }
 
 /// Открывает административный канал подписанных команд владельца.

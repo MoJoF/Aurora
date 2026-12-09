@@ -21,6 +21,7 @@ workspace = true
 aurora-audit-chain = { version = "0.0.1", path = "../audit-chain" }
 aurora-owner-auth = { version = "0.0.1", path = "../owner-auth" }
 aurora-secret = { version = "0.0.1", path = "../secret" }
+aurora-storage = { version = "0.0.1", path = "../storage" }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.21"
@@ -34,3 +35,5 @@ uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] 
 # Управляемое время в тестах наблюдения (только для тестов).
 tokio = { version = "1.54.1", default-features = false, features = ["test-util"] }
 tempfile = "3.27.0"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
+aurora-storage = { version = "0.0.1", path = "../storage", features = ["testing"] }
