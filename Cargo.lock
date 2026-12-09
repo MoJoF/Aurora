@@ -98,6 +98,7 @@ dependencies = [
 name = "aurora-core"
 version = "0.0.1"
 dependencies = [
+ "aurora-ai",
  "aurora-audit-chain",
  "aurora-identity",
  "aurora-memory",

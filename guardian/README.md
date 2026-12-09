@@ -31,7 +31,7 @@ audit_socket = "/run/aurora-guardian/audit.sock"  # приём аудита яд
 [aurora]
 program = "/usr/local/bin/aurora"     # абсолютный путь
 args = []
-env = { AURORA_ENV = "production", AURORA_CONFIG_DIR = "/etc/aurora/configs", AURORA_DB_PASSWORD_FILE = "/run/secrets/db_app_password", AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key" }  # полный набор переменных
+env = { AURORA_ENV = "production", AURORA_CONFIG_DIR = "/etc/aurora/configs", AURORA_DB_PASSWORD_FILE = "/run/secrets/db_app_password", AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key", AURORA_DEEPSEEK_API_KEY_FILE = "/run/secrets/deepseek_api_key" }  # полный набор переменных
 uid = 10001                           # пользователь aurora; без uid/gid нет смены пользователя и зачистки
 gid = 10001
 

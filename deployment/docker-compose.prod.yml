@@ -37,9 +37,9 @@ services:
     cap_add: [KILL, SETUID, SETGID]
     security_opt:
       - no-new-privileges:true
-    # Пароль роли aurora_app и закрытый ключ Авроры; пути передаёт guardian через [aurora] env
-    # (AURORA_DB_PASSWORD_FILE, AURORA_IDENTITY_KEY_FILE).
-    secrets: [db_app_password, identity_key]
+    # Пароль роли aurora_app, закрытый ключ Авроры и ключ API модели; пути передаёт guardian через [aurora] env
+    # (AURORA_DB_PASSWORD_FILE, AURORA_IDENTITY_KEY_FILE, AURORA_DEEPSEEK_API_KEY_FILE).
+    secrets: [db_app_password, identity_key, deepseek_api_key]
     volumes:
       - ./guardian.toml:/etc/aurora-guardian/guardian.toml:ro
       - guardian_state:/var/lib/aurora-guardian
@@ -192,6 +192,29 @@ services:
       - no-new-privileges:true
     command: ["snapshot"]
 
+  # Обращения к модели (AI_GATEWAY_V1.md §9): роль базы ядра и ключ API модели, без ключа Авроры —
+  # модель ничего не меняет в идентичности, личности и памяти.
+  #   docker compose -f deployment/docker-compose.prod.yml --profile tools run --rm ai-admin ask "<сообщение>"
+  #   ... run --rm ai-admin models | usage --from 2026-12-01
+  ai-admin:
+    profiles: [tools]
+    image: aurora:prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "10001"
+    entrypoint: ["/usr/local/bin/aurora", "ai"]
+    environment:
+      AURORA_ENV: production
+      AURORA_CONFIG_DIR: /etc/aurora/configs
+      AURORA_DB_PASSWORD_FILE: /run/secrets/db_app_password
+      AURORA_DEEPSEEK_API_KEY_FILE: /run/secrets/deepseek_api_key
+    secrets: [db_app_password, deepseek_api_key]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["models"]
+
 secrets:
   db_admin_password:
     file: ./secrets/db_admin_password
@@ -201,6 +224,9 @@ secrets:
     file: ./secrets/db_backup_password
   identity_key:
     file: ./secrets/identity_key
+  # Ключ API DeepSeek (AI_GATEWAY_V1.md §8): создаёт владелец, в репозитории и образе его нет.
+  deepseek_api_key:
+    file: ./secrets/deepseek_api_key
 
 volumes:
   # Аварийное состояние хранится отдельно от данных Авроры и переживает пересоздание контейнера.

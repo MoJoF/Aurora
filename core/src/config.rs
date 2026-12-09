@@ -258,7 +258,7 @@ pub const DB_MAX_CONNECTIONS_RANGE: std::ops::RangeInclusive<u32> = 1..=32;
 pub const DB_TIMEOUT_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=600;
 
 /// Конфигурация ядра.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoreConfig {
     /// Окружение, для которого предназначен файл.
@@ -271,6 +271,9 @@ pub struct CoreConfig {
     pub audit: AuditConfig,
     pub admin: AdminConfig,
     pub database: DatabaseConfig,
+    /// Интеллектуальный слой — реестр моделей (`AI_GATEWAY_V1.md` §3). Нет секции — слой выключен.
+    #[serde(default)]
+    pub ai: aurora_ai::AiConfig,
 }
 
 /// Ошибка конфигурации.
@@ -437,6 +440,18 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
             config.database.statement_timeout_secs,
             &DB_TIMEOUT_RANGE_SECS,
         )?;
+    }
+    // Реестр моделей проверяется без ключей; ключи загружаются при запуске ядра (`AI_GATEWAY_V1.md` §3).
+    config
+        .ai
+        .validate()
+        .map_err(|e| invalid("ai", &e.to_string()))?;
+    if config.ai.enabled && !config.database.enabled {
+        // Обращение без записи в журнал невозможно (`AI_GATEWAY_V1.md` §10).
+        return Err(invalid(
+            "ai.enabled",
+            "интеллектуальному слою нужна база данных (журнал обращений): database.enabled = true",
+        ));
     }
     // Безопасная конфигурация рабочих окружений (TASK-0040).
     if matches!(
@@ -705,6 +720,59 @@ user = \"aurora_app\"
                 "{enabled}password = \"x\"
 "
             )),
+            Err(ConfigError::Parse { .. })
+        ));
+    }
+
+    const AI_MODEL: &str = r#"
+[[ai.models]]
+id = "deepseek-flash"
+provider = "openai-compatible"
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+api_key_secret = "AURORA_DEEPSEEK_API_KEY"
+context_tokens = 1_000_000
+max_output_tokens = 4096
+allow_personal = false
+price_currency = "USD"
+price_input_per_mtok = "0.30"
+price_input_cached_per_mtok = "0.006"
+price_output_per_mtok = "1.20"
+"#;
+
+    #[test]
+    fn ai_section_rules() {
+        let dev = |text: &str| parse(text, &path(), Environment::Development);
+        // Нет секции — слой выключен.
+        let cfg = dev(VALID).unwrap_or_else(|e| panic!("{e}"));
+        assert!(!cfg.ai.enabled);
+
+        let with_db = VALID.replace(DB_DISABLED, DB_ENABLED);
+        let enabled = format!("{with_db}\n[ai]\nenabled = true\n{AI_MODEL}");
+        let cfg = dev(&enabled).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.ai.models.len(), 1);
+
+        // Ошибки реестра — ошибки конфигурации (код 78), ключи при этом не загружаются.
+        for (text, field) in [
+            (
+                format!("{VALID}\n[ai]\nenabled = true\n{AI_MODEL}"),
+                "ai.enabled",
+            ),
+            (format!("{with_db}\n[ai]\nenabled = true\n"), "ai"),
+            (
+                enabled.replace("https://api.deepseek.com", "http://api.deepseek.com"),
+                "ai",
+            ),
+            (format!("{enabled}{AI_MODEL}"), "ai"),
+        ] {
+            let error = dev(&text).unwrap_err();
+            assert!(
+                matches!(&error, ConfigError::Invalid { field: f, .. } if *f == field),
+                "{field}: {error}"
+            );
+        }
+        assert!(matches!(
+            dev(&enabled.replace("allow_personal", "allow_private")),
             Err(ConfigError::Parse { .. })
         ));
     }

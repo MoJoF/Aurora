@@ -6,14 +6,16 @@
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
 //!
-//! `aurora identity …`, `aurora personality …`, `aurora memory …` и `aurora continuity …` — команды владельца
-//! для идентичности (`identity_admin`), личности (`personality_admin`), памяти (`memory_admin`) и
-//! преемственности (`continuity_admin`), а не запуск ядра.
+//! `aurora identity …`, `aurora personality …`, `aurora memory …`, `aurora continuity …` и `aurora ai …` —
+//! команды владельца для идентичности (`identity_admin`), личности (`personality_admin`), памяти
+//! (`memory_admin`), преемственности (`continuity_admin`) и обращений к модели (`ai_admin`), а не запуск ядра.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use aurora_core::admin::{self, AdminService};
+use aurora_core::ai::{self, AiComponent};
+use aurora_core::ai_admin;
 use aurora_core::config::{
     self, ConfigError, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT,
 };
@@ -41,6 +43,7 @@ fn main() -> ExitCode {
         Some("personality") => return personality_command(&args[1..]),
         Some("memory") => return memory_command(&args[1..]),
         Some("continuity") => return continuity_command(&args[1..]),
+        Some("ai") => return ai_command(&args[1..]),
         _ => {}
     }
     match run() {
@@ -118,6 +121,13 @@ fn memory_command(args: &[String]) -> ExitCode {
     let result = memory_admin::parse(args)
         .and_then(|command| block_on(|env| Box::pin(memory_admin::execute(command, env))));
     print_result("aurora memory", result)
+}
+
+/// Команды владельца `aurora ai …` (`AI_GATEWAY_V1.md` §9).
+fn ai_command(args: &[String]) -> ExitCode {
+    let result = ai_admin::parse(args)
+        .and_then(|command| block_on(|env| Box::pin(ai_admin::execute(command, env))));
+    print_result("aurora ai", result)
 }
 
 /// Команды владельца `aurora continuity …` (`CONTINUITY_V1.md` §6). Нарушенная преемственность — результат
@@ -226,10 +236,41 @@ fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreE
         operation: "create",
         source,
     })?;
+    let ai = add_ai(config, &storage)?;
     launcher.add(Box::new(storage))?;
     launcher.add(Box::new(identity))?;
     launcher.add(Box::new(personality))?;
-    launcher.add(Box::new(memory))
+    launcher.add(Box::new(memory))?;
+    match ai {
+        Some(ai) => launcher.add(Box::new(ai)),
+        None => Ok(()),
+    }
+}
+
+/// Компонент интеллектуального слоя, если он включён: реестр уже проверен с конфигурацией, здесь загружаются
+/// ключи моделей из секретов (`AI_GATEWAY_V1.md` §3, §8). Нет ключа — ошибка конфигурации (код 78).
+fn add_ai(
+    config: &CoreConfig,
+    storage: &StorageComponent,
+) -> Result<Option<AiComponent>, CoreError> {
+    let env = |name: &str| std::env::var(name).ok();
+    let gateway = ai::connect(&config.ai, env).map_err(|e| {
+        CoreError::Config(ConfigError::Invalid {
+            field: "ai",
+            reason: e.to_string(),
+        })
+    })?;
+    let Some(gateway) = gateway else {
+        info!("интеллектуальный слой выключен (ai.enabled = false)");
+        return Ok(None);
+    };
+    AiComponent::new(gateway, storage.handle())
+        .map(Some)
+        .map_err(|source| CoreError::Component {
+            component: component_id(ai::COMPONENT_ID),
+            operation: "create",
+            source,
+        })
 }
 
 /// Открывает административный канал подписанных команд владельца.

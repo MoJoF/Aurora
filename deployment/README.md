@@ -14,9 +14,11 @@
 | `personality-admin` | команды владельца для личности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `memory-admin` | команды владельца для памяти (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `continuity-admin` | снимок и сравнение преемственности (профиль `tools`) | 10001 | роль ядра `aurora_app`, без ключа |
+| `ai-admin` | обращения к модели, реестр, расходы (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ API модели, без ключа Авроры |
 
 Решения: ADR-0011 (контур управления), ADR-0013 и ADR-0014 (хранилище), ADR-0015 и ADR-0016 (идентичность),
-ADR-0017 и ADR-0018 (личность), ADR-0019 и ADR-0020 (память), ADR-0021 (преемственность). Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`,
+ADR-0017 и ADR-0018 (личность), ADR-0019 и ADR-0020 (память), ADR-0021 (преемственность), ADR-0022 и ADR-0023 (модели).
+Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`, `docs/04-intelligence/AI_GATEWAY_V1.md`,
 `docs/08-infrastructure/STORAGE_V1.md`, `docs/03-identity-memory/IDENTITY_V1.md`, `docs/03-identity-memory/PERSONALITY_V1.md`,
 `docs/03-identity-memory/MEMORY_V1.md`, `docs/03-identity-memory/CONTINUITY_V1.md`.
 
@@ -31,7 +33,8 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 1. **Ключ владельца** — на своём компьютере: `aurora-admin keygen --id owner-2026 --out owner.key`.
 2. **`deployment/guardian.toml`** — по образцу `guardian/README.md`, с открытым ключом. В `[aurora] env` должны быть
    `AURORA_DB_PASSWORD_FILE = "/run/secrets/db_app_password"` и
-   `AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key"`. Владелец файла — root, права 644.
+   `AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key"`, `AURORA_DEEPSEEK_API_KEY_FILE = "/run/secrets/deepseek_api_key"`.
+   Владелец файла — root, права 644.
 3. **Секреты** — три пароля, у каждого — группа контейнеров, которым он нужен (права 440: группе — только чтение,
    остальным — ничего; иначе программы откажутся их читать):
 
@@ -57,6 +60,17 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 
    **Сохраните копию `$K/identity_key` вне сервера** (компьютер владельца, офлайн-носитель), затем
    `sudo rm -rf "$K"`. В резервные копии базы ключ не входит; восстановление потерянного ключа — TBD (TASK-0057).
+4a. **Ключ API модели** (`AI_GATEWAY_V1.md` §8). В `configs/production.toml` интеллектуальный слой включён
+   (`[ai] enabled = true`): без ключа ядро завершается с кодом 78. Ключ создаётся на platform.deepseek.com; на
+   сервер его кладёт владелец, не вводя в командную строку (иначе он останется в истории оболочки):
+
+   ```sh
+   sudo install -o root -g 10001 -m 440 /dev/null deployment/secrets/deepseek_api_key
+   sudo nano deployment/secrets/deepseek_api_key   # вставить ключ одной строкой и сохранить
+   ```
+
+   Расходы списываются с баланса DeepSeek (предоплата, лимита в Авроре нет — ADR-0022); учёт — `ai-admin usage`.
+   Выключить слой — `enabled = false` в `[ai]` и пересборка образа.
 5. **База, схема, идентичность и личность:**
 
    ```sh
@@ -95,6 +109,10 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 | Проверка памяти | `$C --profile tools run --rm memory-admin verify` |
 | Снимок преемственности (перед обновлением, миграцией, восстановлением, переносом) | `$C --profile tools run --rm continuity-admin snapshot > snapshot.json` — хранить вне сервера |
 | Сравнение с снимком (после) | `$C --profile tools run --rm -T continuity-admin compare - < snapshot.json` (код 0 — сохранена, 1 — нарушена, с причиной) |
+| Вопрос Авроре через модель | `$C --profile tools run --rm ai-admin ask "<сообщение>"` (`--show-context` — показать, что отправлено модели; `--model <id>` — без резервных) |
+| Реестр моделей и наличие ключа | `$C --profile tools run --rm ai-admin models` |
+| Обращения и расходы | `$C --profile tools run --rm ai-admin usage [--from 2026-12-01] [--to 2026-12-31]` |
+| Смена ключа API модели | заменить содержимое `deployment/secrets/deepseek_api_key` (как в п. 4a), `$C up -d --force-recreate aurora` |
 | Смена ключа Авроры | новый ключ — как в п. 4 первого запуска (в `$K`), затем `$C --profile tools run --rm -v "$K:/out" identity-admin rotate-key /out/identity_key --reason "<основание>"`, заменить `deployment/secrets/identity_key`, `$C up -d --force-recreate aurora` |
 
 - `migrate` перед изменением непустой базы создаёт и проверяет копию; без неё миграция не выполняется.
@@ -108,7 +126,7 @@ C="docker compose -f deployment/docker-compose.prod.yml"
   после копии, возвращается.
 - `erase` стирает содержание воспоминания только в рабочей базе: в созданных ранее резервных копиях оно
   остаётся до их удаления по сроку хранения (`MEMORY_V1.md` §12).
-- Коды выхода `aurora-backup`, `aurora identity`, `aurora personality`, `aurora memory` и `aurora continuity`: 0 — успех, 1 — отказ или проверка не пройдена,
+- Коды выхода `aurora-backup`, `aurora identity`, `aurora personality`, `aurora memory`, `aurora continuity` и `aurora ai`: 0 — успех, 1 — отказ или проверка не пройдена,
   2 — неверная команда, 78 — параметры или секреты, 70 — прочее.
 - Если ядро не запускается с кодом 70 и сообщением о целостности идентичности или о ключе, —
   `identity-admin verify` назовёт нарушение. Автоматического исправления нет: восстановление из проверенной

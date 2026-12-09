@@ -83,3 +83,8 @@ jobs:
       # чистом сервере; снимок преемственности подтверждает сохранность и называет утрату (CONTINUITY_V1.md §7).
       - name: Continuity end-to-end
         run: bash scripts/continuity-e2e.sh aurora:ci aurora-backup:ci
+      # Интеллектуальный слой: поддельная модель во внутренней сети, тестовый ключ из файла; вопрос владельца,
+      # исключение личных воспоминаний, журнал и расходы, отказ модели, нет ключа — код 78, снимок
+      # преемственности после обращений — identical (AI_GATEWAY_V1.md §9–11). Настоящего ключа и сети не нужно.
+      - name: AI layer end-to-end
+        run: bash scripts/ai-e2e.sh aurora:ci aurora-backup:ci

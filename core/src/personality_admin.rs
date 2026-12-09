@@ -92,7 +92,7 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
     }
 }
 
-fn personality_failure(error: PersonalityError) -> CliError {
+pub(crate) fn personality_failure(error: PersonalityError) -> CliError {
     match error {
         PersonalityError::Storage(e) | PersonalityError::Identity(IdentityError::Storage(e)) => {
             match e {
