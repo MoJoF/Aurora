@@ -1,0 +1,29 @@
+[package]
+name = "aurora-ai"
+description = "Интеллектуальный слой Авроры: интерфейс моделей, адаптеры, реестр, маршрутизация, сборка запроса"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Поддельный поставщик для тестов других крейтов (ядро, сквозные проверки).
+testing = []
+
+[dependencies]
+aurora-secret = { version = "0.0.1", path = "../secret" }
+getrandom = "0.4.4"
+# TLS — rustls (криптография aws-lc-rs, с постквантовым обменом ключами), без OpenSSL; корневые сертификаты — из ОС.
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["time"] }
+tracing = "0.1.44"
+
+[dev-dependencies]
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "net", "io-util", "test-util"] }
