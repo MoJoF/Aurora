@@ -100,6 +100,20 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0057 | Восстановление после потери или компрометации ключа Авроры, отзыв ключа | HIGH | BACKLOG | ADR-0015: процедура с подписанной командой владельца |
 | TASK-0058 | Основной экземпляр и обнаружение конфликтующих экземпляров | MEDIUM | BACKLOG | `IDENTITY.md` §10; пока один экземпляр ядра |
 
+## PHASE-06 — Личность и характер
+
+Ветка `phase-06/personality`. Решения владельца — ADR-0017, технические — ADR-0018. Спецификация:
+`docs/03-identity-memory/PERSONALITY_V1.md`.
+
+| ID | Задача | Приоритет | Статус | Проверка / примечание |
+|---|---|---|---|---|
+| TASK-0059 | Спецификация личности первой версии, перенос выбора владельца из `CHAT_GPT_DIALOG.md` | HIGH | COMPLETED | `PERSONALITY_V1.md`, ADR-0017, ADR-0018. Предложенные значения черт ждут подтверждения владельца |
+| TASK-0060 | Схема `personality`, Data Access Layer | CRITICAL | PLANNED | Миграция `0003_personality.sql`; права ядра: только добавление истории |
+| TASK-0061 | `aurora-personality`: элементы, события, правила изменения, проверка и сборка профиля | CRITICAL | PLANNED | Тесты правил для обоих инициаторов, тесты подделки |
+| TASK-0062 | Компонент ядра `personality` | CRITICAL | PLANNED | Без личности — код 78; нарушение — код 70 |
+| TASK-0063 | Команды владельца `aurora personality init/show/history/verify/change`, начальный профиль | HIGH | PLANNED | `personality/profiles/initial.json` |
+| TASK-0064 | Личность в резервных копиях, развёртывание, сквозная проверка | HIGH | PLANNED | Проверка истории в копии; шаги в `storage-e2e.sh` |
+
 ## Подготовительные спецификации (до соответствующих фаз)
 
 | ID | Задача | К фазе | Статус |
@@ -107,5 +121,5 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0012 | Проверяемый протокол аварийной остановки (AUDIT-007) | PHASE-03 | COMPLETED — `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`, ADR-0011 |
 | TASK-0017 | Единый процесс авторизации действия (AUDIT-005) | PHASE-03 | COMPLETED — `docs/07-security/AUTHORIZATION_PROCESS.md` (версия 1; ABAC/ReBAC, подтверждения, делегирование — TBD) |
 | TASK-0018 | Матрица владения данными (AUDIT-002) | PHASE-04 | COMPLETED — `docs/02-architecture/DATA_OWNERSHIP.md` (версия 1: существующие данные; будущие — в своих фазах) |
-| TASK-0019 | Определение MVP | — | BACKLOG |
+| TASK-0019 | Определение MVP | — | IN_PROGRESS — проект `docs/09-development/MVP.md` (PROPOSED), ждёт решения владельца |
 | TASK-0020 | Корреляционные идентификаторы и trace_id в журналах | PHASE-02 (вместе с Event Bus) | COMPLETED — идентификаторы корреляции в событиях и журнале (проверено в контейнере); trace_id для распределённой трассировки не нужен, пока процесс один |
