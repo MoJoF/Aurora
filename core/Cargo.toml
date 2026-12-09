@@ -18,6 +18,7 @@ path = "src/main.rs"
 workspace = true
 
 [dependencies]
+aurora-ai = { version = "0.0.1", path = "../ai" }
 aurora-audit-chain = { version = "0.0.1", path = "../audit-chain" }
 aurora-identity = { version = "0.0.1", path = "../identity" }
 aurora-owner-auth = { version = "0.0.1", path = "../owner-auth" }
@@ -40,3 +41,5 @@ tokio = { version = "1.54.1", default-features = false, features = ["test-util"]
 tempfile = "3.27.0"
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
 aurora-storage = { version = "0.0.1", path = "../storage", features = ["testing"] }
+# Поддельная модель для проверок без сети и ключа (AI_GATEWAY_V1.md §11).
+aurora-ai = { version = "0.0.1", path = "../ai", features = ["testing"] }

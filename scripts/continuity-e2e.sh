@@ -239,7 +239,7 @@ stop_core
 docker rm -f -v "$PG" >/dev/null
 start_pg
 [ "$(sql "SELECT count(*) FROM pg_namespace WHERE nspname = 'identity'")" = "0" ] || fail "сервер не чистый"
-backup migrate | contains '"applied":\[1,2,3,4\]' || fail "миграции на чистом сервере"
+backup migrate | contains '"applied":\[1,2,3,4,5\]' || fail "миграции на чистом сервере"
 backup provision-roles >/dev/null
 out=$(backup restore "$COPY")
 echo "$out" | contains '"previous_kept_as"' || fail "восстановление: $out"

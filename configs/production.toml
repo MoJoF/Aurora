@@ -44,3 +44,27 @@ max_connections = 4
 # Ожидание базы при запуске, секунды; меньше shutdown.component_timeout_secs.
 connect_timeout_secs = 20
 statement_timeout_secs = 30
+
+[ai]
+# Интеллектуальный слой (AI_GATEWAY_V1.md §3, ADR-0022, ADR-0023). Порядок моделей — порядок выбора:
+# первая основная, следующие резервные. Ключ — секрет AURORA_DEEPSEEK_API_KEY_FILE, здесь только его имя.
+enabled = true
+max_attempts = 3
+timeout_secs = 120
+
+[[ai.models]]
+id = "deepseek-flash"
+provider = "openai-compatible"
+base_url = "https://api.deepseek.com"
+model = "deepseek-flash"
+api_key_secret = "AURORA_DEEPSEEK_API_KEY"
+context_tokens = 1_000_000
+max_output_tokens = 4096
+thinking = false
+# Личные воспоминания внешней модели не передаются (ADR-0022).
+allow_personal = false
+# Цены за миллион токенов — по пиковому тарифу (оценка сверху); проверяйте на api-docs.deepseek.com.
+price_currency = "USD"
+price_input_per_mtok = "0.30"
+price_input_cached_per_mtok = "0.006"
+price_output_per_mtok = "1.20"

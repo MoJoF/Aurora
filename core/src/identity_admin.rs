@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::config::{self, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT};
 use crate::identity::ENV_IDENTITY_KEY;
 use crate::storage::{self, StorageSettings};
-use crate::{Environment, admin, secret};
+use crate::{CoreConfig, Environment, admin, secret};
 
 /// Справка по командам.
 pub const USAGE: &str = "\
@@ -94,7 +94,7 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
     }
 }
 
-fn identity_failure(error: IdentityError) -> CliError {
+pub(crate) fn identity_failure(error: IdentityError) -> CliError {
     match error {
         IdentityError::NotCreated
         | IdentityError::AlreadyExists(_)
@@ -175,14 +175,25 @@ fn write_new_key(path: &Path, key: &IdentitySigningKey) -> Result<(), CliError> 
         .map_err(failure)
 }
 
-pub(crate) async fn connect(env: &dyn Fn(&str) -> Option<String>) -> Result<Database, CliError> {
+/// Конфигурация ядра окружения из `AURORA_ENV` и `AURORA_CONFIG_DIR`.
+pub(crate) fn load_config(env: &dyn Fn(&str) -> Option<String>) -> Result<CoreConfig, CliError> {
     let environment = Environment::from_env_value(env(ENV_VAR_ENVIRONMENT).as_deref())
         .map_err(|e| CliError::Config(e.to_string()))?;
     let dir = env(ENV_VAR_CONFIG_DIR).unwrap_or_else(|| DEFAULT_CONFIG_DIR.to_owned());
-    let config = config::load_from_dir(Path::new(&dir), environment)
-        .map_err(|e| CliError::Config(e.to_string()))?;
+    config::load_from_dir(Path::new(&dir), environment).map_err(|e| CliError::Config(e.to_string()))
+}
+
+pub(crate) async fn connect(env: &dyn Fn(&str) -> Option<String>) -> Result<Database, CliError> {
+    connect_with(&load_config(env)?, env).await
+}
+
+/// Подключение к базе по уже загруженной конфигурации.
+pub(crate) async fn connect_with(
+    config: &CoreConfig,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Database, CliError> {
     let node = env(admin::ENV_NODE).unwrap_or_else(|| storage::DEFAULT_NODE.to_owned());
-    let settings = StorageSettings::from_config(&config, &node)
+    let settings = StorageSettings::from_config(config, &node)
         .map_err(|e| CliError::Config(e.to_string()))?
         .ok_or_else(|| {
             CliError::Config("база данных отключена (database.enabled = false)".into())

@@ -9,6 +9,8 @@
 //! PHASE-03 (в работе) — авторизация защищённых операций и аудит (`security`).
 
 pub mod admin;
+pub mod ai;
+pub mod ai_admin;
 pub mod component;
 pub mod config;
 pub mod continuity;

@@ -191,7 +191,7 @@ pass "ядро не работает с неподготовленной баз�
 
 # --- 3. Миграции владельцем: пустая база — без копии; повтор — ничего не делает ---
 out=$(backup migrate)
-echo "$out" | contains '"applied":\[1,2,3,4\]' || fail "первая миграция: $out"
+echo "$out" | contains '"applied":\[1,2,3,4,5\]' || fail "первая миграция: $out"
 out=$(backup migrate)
 echo "$out" | contains '"applied":\[\]' || fail "повторная миграция: $out"
 backup provision-roles
@@ -367,7 +367,7 @@ identity verify | contains '"status": "ok"' || fail "после восстано
 pass "подмена истории: ядро не запускается (код 70), копия ненадёжна; восстановление из $COPY_A вернуло целую историю"
 
 # --- 15. Чужая идентичность: восстановление поверх неё отклоняется; без идентичности — разрешено ---
-WIPE="TRUNCATE system.instances, memory.links, memory.records, memory.events, memory.head, personality.events, personality.head, identity.events, identity.aurora"
+WIPE="TRUNCATE intelligence.attempts, intelligence.requests, system.instances, memory.links, memory.records, memory.events, memory.head, personality.events, personality.head, identity.events, identity.aurora"
 sql "$WIPE" >/dev/null
 KEY=other_key identity keygen /keys/other_key >/dev/null
 OTHER_ID=$(json_field aurora_id "$(KEY=other_key identity init)")
