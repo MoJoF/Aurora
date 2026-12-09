@@ -615,7 +615,8 @@ impl Backup {
         Ok(versions)
     }
 
-    /// Разрешает вход ролям `aurora_app` и `aurora_backup` с паролями из секретов.
+    /// Разрешает вход ролям `aurora_app` и `aurora_backup` (и `aurora_web`, если задан её секрет) с паролями из
+    /// секретов.
     ///
     /// # Errors
     /// [`OpError`] — секреты не заданы, миграции не применены (ролей нет), ошибки базы.
@@ -624,17 +625,33 @@ impl Backup {
         let env = |name: &str| std::env::var(name).ok();
         let app = aurora_secret::load(settings::SECRET_APP, env)?;
         let backup = aurora_secret::load(settings::SECRET_BACKUP, env)?;
+        // Роль адаптера веб-канала — только если канал развёрнут (COMMUNICATION_V1.md §10).
+        let web = match aurora_secret::load(settings::SECRET_WEB, env) {
+            Ok(secret) => Some(secret),
+            Err(aurora_secret::SecretError::Missing { .. }) => None,
+            Err(other) => return Err(other.into()),
+        };
         let endpoint = self.endpoint(&credentials);
         let db = Database::connect_pg(endpoint.options(), 1, Duration::from_secs(30)).await?;
         let result = async {
             schema::verify(&db).await?;
             roles::provision(&db, Role::App, app.expose()).await?;
-            roles::provision(&db, Role::Backup, backup.expose()).await
+            roles::provision(&db, Role::Backup, backup.expose()).await?;
+            if let Some(web) = &web {
+                roles::provision(&db, Role::Web, web.expose()).await?;
+            }
+            Ok::<(), aurora_storage::StorageError>(())
         }
         .await;
         db.close().await;
         result?;
-        info!("пароли ролей aurora_app и aurora_backup назначены");
+        if web.is_some() {
+            info!("пароли ролей aurora_app, aurora_backup и aurora_web назначены");
+        } else {
+            info!(
+                "пароли ролей aurora_app и aurora_backup назначены; AURORA_WEB_DB_PASSWORD не задан — роли aurora_web вход не разрешён"
+            );
+        }
         Ok(())
     }
 
