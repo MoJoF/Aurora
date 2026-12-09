@@ -1,6 +1,10 @@
 # Локальная среда разработки Авроры. НЕ для production.
 # Запуск из корня репозитория:
 #   docker compose --env-file .env -f deployment/docker-compose.dev.yml up -d
+# Схема и пароли ролей (затем в configs/development.toml: [database] enabled = true,
+# и AURORA_DB_PASSWORD для ядра — тот же, что AURORA_DB_APP_PASSWORD):
+#   docker compose --env-file .env -f deployment/docker-compose.dev.yml --profile tools run --rm db-admin migrate
+#   docker compose --env-file .env -f deployment/docker-compose.dev.yml --profile tools run --rm db-admin provision-roles
 name: aurora-dev
 
 services:
@@ -17,12 +21,35 @@ services:
     volumes:
       - aurora_pg_data:/var/lib/postgresql
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 10
     # Ограничения под слабый VPS / ноутбук разработчика.
     mem_limit: 256m
 
+  # Миграции, пароли ролей, копии (STORAGE_V1.md). В разработке пароли — из .env.
+  db-admin:
+    profiles: [tools]
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+      target: backup
+    image: aurora-backup:dev
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      AURORA_DB_HOST: postgres
+      AURORA_DB_NAME: ${POSTGRES_DB:-aurora_dev}
+      AURORA_DB_ADMIN_USER: ${POSTGRES_USER:-aurora}
+      AURORA_DB_ADMIN_PASSWORD: ${POSTGRES_PASSWORD}
+      AURORA_DB_APP_PASSWORD: ${AURORA_DB_APP_PASSWORD:?AURORA_DB_APP_PASSWORD должен быть задан в .env}
+      AURORA_BACKUP_DB_PASSWORD: ${AURORA_BACKUP_DB_PASSWORD:?AURORA_BACKUP_DB_PASSWORD должен быть задан в .env}
+    volumes:
+      - aurora_backups:/var/lib/aurora-backup
+    command: ["list"]
+
 volumes:
   aurora_pg_data:
+  aurora_backups:

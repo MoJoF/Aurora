@@ -1,7 +1,7 @@
 //! Защита секретов (`SECURITY.md` §18, `AUDIT_AND_PRIVACY.md` §22, TASK-0039). Вынесено из ядра (ADR-0014).
 //!
 //! Секреты не хранятся в коде и конфигурации репозитория. Ядро получает их при запуске: из файла,
-//! путь к которому задан в `<ИМЯ>_FILE` (Docker secrets, файл с правами только для владельца), либо из
+//! путь к которому задан в `<ИМЯ>_FILE` (Docker secrets; права только для владельца и, при необходимости, чтение для группы), либо из
 //! переменной `<ИМЯ>`. Значение оборачивается в [`Secret`]: оно не выводится в журналы и сообщения
 //! об ошибках, не сериализуется и стирается из памяти при удалении.
 
@@ -63,7 +63,7 @@ pub enum SecretError {
     Empty { name: String },
     #[cfg(unix)]
     #[error(
-        "секрет {name}: файл {path} доступен другим пользователям (права {mode:o}); нужно 600 или 400"
+        "секрет {name}: файл {path} доступен другим пользователям или группе на запись (права {mode:o}); допустимо 400, 440, 600, 640"
     )]
     Permissions {
         name: String,
@@ -76,7 +76,7 @@ pub enum SecretError {
 ///
 /// # Errors
 /// [`SecretError`] — секрет отсутствует, задан дважды, пуст, слишком велик, файл не читается или,
-/// на Unix, доступен группе или остальным пользователям.
+/// на Unix, доступен остальным пользователям или группе на запись.
 pub fn load(name: &str, env: impl Fn(&str) -> Option<String>) -> Result<Secret, SecretError> {
     let file = env(&format!("{name}_FILE")).filter(|v| !v.is_empty());
     let value = env(name).map(Zeroizing::new).filter(|v| !v.is_empty());
@@ -111,7 +111,9 @@ fn read_file(name: &str, path: &Path) -> Result<Zeroizing<String>, SecretError> 
     {
         use std::os::unix::fs::PermissionsExt as _;
         let mode = meta.permissions().mode() & 0o777;
-        if mode & 0o077 != 0 {
+        // Остальным — никаких прав; группе — только чтение: группа определяет, какие контейнеры
+        // (пользователи) могут читать общий секрет (deployment/README.md).
+        if mode & 0o037 != 0 {
             return Err(SecretError::Permissions {
                 name: name.into(),
                 path: path.display().to_string(),
@@ -218,10 +220,22 @@ mod tests {
         use std::os::unix::fs::PermissionsExt as _;
         let dir = tempfile::tempdir().unwrap();
         let path = secret_file(dir.path(), VALUE);
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(matches!(
-            load("X", env(&[("X_FILE", &path)])),
-            Err(SecretError::Permissions { .. })
-        ));
+        for mode in [0o644, 0o604, 0o660, 0o620, 0o610] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(
+                matches!(
+                    load("X", env(&[("X_FILE", &path)])),
+                    Err(SecretError::Permissions { .. })
+                ),
+                "права {mode:o} должны быть отклонены"
+            );
+        }
+        for mode in [0o400, 0o440, 0o600, 0o640] {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+            assert!(
+                load("X", env(&[("X_FILE", &path)])).is_ok(),
+                "права {mode:o}"
+            );
+        }
     }
 }

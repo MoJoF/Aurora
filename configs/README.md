@@ -6,7 +6,7 @@
 
 - Окружения: `development`, `test`, `staging`, `production` (выбор — переменная `AURORA_ENV`).
 - Секреты **никогда** не хранятся в этом каталоге и в Git. Ядро читает секрет `<ИМЯ>` из файла, путь к
-  которому задан в `<ИМЯ>_FILE` (Docker secrets; на Unix файл должен иметь права 600 или 400), либо из
+  которому задан в `<ИМЯ>_FILE` (Docker secrets; на Unix права 400, 440, 600 или 640: остальным — ничего, группе — только чтение), либо из
   переменной `<ИМЯ>` — не обоих сразу (`core/src/secret.rs`). Значение не выводится в журналы и ошибки.
   Хранилище секретов для production — TBD.
 - Шаблон локальных переменных: `/.env.example`.
@@ -44,13 +44,27 @@ file_path = "data/audit/core-audit.jsonl"  # только для sink = "file"; 
 [admin]
 enabled = false                  # административный канал подписанных команд владельца
 listen = "127.0.0.1:7071"        # обязателен при enabled = true
+
+[database]
+enabled = false                  # PostgreSQL (STORAGE_V1.md §9); staging/production — только true
+host = "127.0.0.1"               # host, name, user обязательны при enabled = true
+port = 5432
+name = "aurora_dev"
+user = "aurora_app"              # роль ядра: без DELETE и DDL
+max_connections = 4              # 1..=32
+connect_timeout_secs = 5         # ожидание базы при запуске; меньше shutdown.component_timeout_secs
+statement_timeout_secs = 30      # 1..=600, предел одного запроса
 ```
 
-В staging/production журналы должны быть в формате `json`, аудит — через guardian (ADR-0012).
+Пароля в конфигурации нет: секрет `AURORA_DB_PASSWORD` (`AURORA_DB_PASSWORD_FILE`). Поле `password` в файле —
+ошибка запуска.
+
+В staging/production журналы должны быть в формате `json`, аудит — через guardian (ADR-0012), база включена.
 Узел и открытые ключи владельца для административного канала задаёт guardian через `AURORA_NODE` и
 `AURORA_OWNER_KEYS`; формат `guardian.toml` — `guardian/README.md`.
 
 Неизвестные поля, отсутствующие секции и значения вне диапазона — ошибка запуска (код 78).
-Есть файлы `development.toml` и `production.toml`; `test`/`staging` — TBD, будут добавлены при появлении этих окружений.
+Есть файлы `development.toml`, `test.toml` (сквозные проверки в контейнере: как production, но без базы) и
+`production.toml`; `staging` — TBD, будет добавлен при появлении этого окружения.
 
 Полноценный Configuration Manager (версии, откат, защита критических параметров) — TASK-0031.

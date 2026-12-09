@@ -58,7 +58,7 @@ audit_socket = "/run/aurora-guardian/audit.sock"
 
 [aurora]
 program = "/usr/local/bin/aurora"
-env = { AURORA_ENV = "production", AURORA_CONFIG_DIR = "/etc/aurora/configs" }
+env = { AURORA_ENV = "test", AURORA_CONFIG_DIR = "/etc/aurora/configs" }
 uid = 10001
 gid = 10001
 

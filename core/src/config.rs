@@ -838,7 +838,11 @@ user = \"aurora_app\"
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(DEFAULT_CONFIG_DIR);
-        for env in [Environment::Development, Environment::Production] {
+        for env in [
+            Environment::Development,
+            Environment::Test,
+            Environment::Production,
+        ] {
             if let Err(e) = load_from_dir(&dir, env) {
                 panic!("configs/{env}.toml: {e}");
             }

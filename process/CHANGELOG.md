@@ -2,7 +2,23 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
-## 2026-12-09 — PHASE-03 (ветка `phase-03/security`, на проверке)
+## 2026-12-09 — PHASE-04 (ветка `phase-04/storage`, на проверке)
+
+- **DATABASE** — спецификация `STORAGE_V1.md`, матрица владения данными `DATA_OWNERSHIP.md` (TASK-0018);
+  решения владельца — ADR-0013, технические — ADR-0014.
+- **DATABASE** — крейт `aurora-storage` (sqlx 0.9): миграция 0001 (схема `system`, `system.instances`, роли
+  `aurora_app` и `aurora_backup`), Database Manager, транзакции, классификация ошибок, сверка миграций,
+  репозиторий экземпляров с версией записи, пароли ролей через SCRAM-SHA-256.
+- **CORE** — компонент `storage`, секция `[database]`; staging/production требуют базу.
+- **BACKUP** — `aurora-backup`: копии по снимку, каталог с цепочкой хешей, проверка во временном экземпляре,
+  политика хранения, восстановление с сохранением прежней базы, миграции после проверенной копии.
+- **SECURITY** — крейт `aurora-secret` (вынесен из ядра); файлы секретов могут быть доступны группе на чтение.
+- **CONFIG** — `configs/test.toml` для сквозных проверок.
+- **INFRASTRUCTURE** — образ резервирования, PostgreSQL в рабочем compose, секреты, `deployment/README.md`;
+  CI: тесты на PostgreSQL и `scripts/storage-e2e.sh`. MSRV 1.94.
+- **TESTING** — 206 тестов на Linux (из них 11 на PostgreSQL); сквозные проверки guardian и хранилища.
+
+## 2026-12-09 — PHASE-03 (PR #4, слит)
 
 - **SECURITY** — спецификации `EMERGENCY_STOP_PROTOCOL.md` (TASK-0012) и `AUTHORIZATION_PROCESS.md` (TASK-0017);
   решения владельца — ADR-0011, технические — ADR-0012.
