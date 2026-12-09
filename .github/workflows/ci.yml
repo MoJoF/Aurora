@@ -45,21 +45,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: docker build -f deployment/Dockerfile -t aurora-core:ci .
-      # Без AURORA_ENV процесс обязан отказаться стартовать с кодом 78 (EX_CONFIG).
-      - name: Refuses to start without environment
+        run: docker build -f deployment/Dockerfile -t aurora:ci .
+      # Без AURORA_ENV ядро обязано отказаться стартовать с кодом 78 (EX_CONFIG).
+      - name: Core refuses to start without environment
         run: |
           set +e
-          docker run --rm aurora-core:ci
+          docker run --rm --user 10001 --entrypoint /usr/local/bin/aurora aurora:ci
           code=$?
           test "$code" -eq 78 || { echo "ожидался код 78, получен $code"; exit 1; }
-      # Штатная остановка по SIGTERM должна завершаться кодом 0.
-      - name: Graceful stop on SIGTERM
-        run: |
-          docker run -d --name aurora-ci -e AURORA_ENV=production aurora-core:ci
-          sleep 2
-          test "$(docker inspect -f '{{.State.Running}}' aurora-ci)" = "true"
-          docker stop -t 20 aurora-ci
-          code=$(docker inspect -f '{{.State.ExitCode}}' aurora-ci)
-          docker logs aurora-ci
-          test "$code" -eq 0 || { echo "ожидался код 0, получен $code"; exit 1; }
+      # Утилита владельца нужна для подписанных команд guardian.
+      - name: Build aurora-admin
+        run: cargo build --locked -p aurora-admin
+      # Аварийная остановка, разделение привилегий, блокировка после перезапуска, снятие, штатная остановка.
+      - name: Emergency stop end-to-end
+        run: bash scripts/guardian-e2e.sh aurora:ci target/debug/aurora-admin

@@ -1,0 +1,38 @@
+# Рабочий запуск Авроры на VPS (ADR-0011, docs/07-security/EMERGENCY_STOP_PROTOCOL.md §3, §5).
+#
+# Подготовка (один раз):
+#   1. На своём компьютере: aurora-admin keygen --id owner-2026 --out owner.key
+#   2. На VPS: создать deployment/guardian.toml по образцу guardian/README.md, вставив открытый ключ;
+#      файл должен принадлежать root и быть недоступен для записи другим (chmod 644).
+#   3. docker compose -f deployment/docker-compose.prod.yml up -d --build
+#
+# Управление (с компьютера владельца):
+#   ssh -N -L 7070:127.0.0.1:7070 <vps> &
+#   aurora-admin guardian status --key owner.key --node aurora-vps-1
+name: aurora
+
+services:
+  aurora:
+    build:
+      context: ..
+      dockerfile: deployment/Dockerfile
+    image: aurora:prod
+    restart: unless-stopped
+    # Привилегии guardian: только завершение процессов и смена пользователя для запуска aurora.
+    cap_drop: [ALL]
+    cap_add: [KILL, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - ./guardian.toml:/etc/aurora-guardian/guardian.toml:ro
+      - guardian_state:/var/lib/aurora-guardian
+    ports:
+      # Канал команд владельца — только локальный интерфейс хоста; доступ через SSH-туннель.
+      - "127.0.0.1:7070:7070"
+    # guardian ждёт штатной остановки aurora до grace_period_secs, затем завершает её принудительно.
+    stop_grace_period: 30s
+    mem_limit: 256m
+
+volumes:
+  # Аварийное состояние хранится отдельно от данных Авроры и переживает пересоздание контейнера.
+  guardian_state:
