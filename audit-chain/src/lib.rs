@@ -1,4 +1,7 @@
-//! Аварийный журнал с цепочкой хешей (`EMERGENCY_STOP_PROTOCOL.md` §10, `AUDIT_AND_PRIVACY.md` §7).
+//! Журнал аудита с цепочкой хешей (`EMERGENCY_STOP_PROTOCOL.md` §10, `AUDIT_AND_PRIVACY.md` §7, ADR-0012).
+//!
+//! Используется аварийным журналом guardian, журналом записей ядра у guardian и локальным журналом
+//! ядра в разработке.
 //!
 //! Строка журнала: `{"entry": {...}, "hash": "...", "prev_hash": "...", "seq": N}`, где
 //! `hash = SHA-256(prev_hash + "\n" + entry)`, а `entry` — канонический JSON (ключи по алфавиту, без пробелов).
@@ -161,6 +164,34 @@ pub fn verify_file(path: &Path) -> Result<Option<AuditHead>, ChainError> {
     }
 }
 
+/// Открывает файл для записи с правами `0600` (Unix).
+fn private_file_options() -> std::fs::OpenOptions {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        let mut options = std::fs::OpenOptions::new();
+        options.mode(0o600);
+        options
+    }
+    #[cfg(not(unix))]
+    {
+        std::fs::OpenOptions::new()
+    }
+}
+
+/// `fsync` каталога: фиксирует создание или переименование файла. На Windows не требуется.
+fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        File::open(dir)?.sync_all()
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = dir;
+        Ok(())
+    }
+}
+
 impl AuditLog {
     /// Открывает журнал, проверяя существующие записи. Нарушенный журнал сохраняется рядом
     /// (`<имя>.broken-<время>`) и не продолжается — новый журнал начинается с записи об этом
@@ -183,12 +214,12 @@ impl AuditLog {
                 )
             }
         };
-        let file = crate::store::private_file_options()
+        let file = private_file_options()
             .append(true)
             .create(true)
             .open(path)?;
         if let Some(dir) = path.parent() {
-            crate::store::sync_dir(dir)?;
+            sync_dir(dir)?;
         }
         Ok((
             Self {

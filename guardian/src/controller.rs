@@ -15,10 +15,10 @@ use tokio::sync::{mpsc, oneshot};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use crate::audit::{AuditLog, OpenOutcome};
 use crate::config::Config;
 use crate::process;
 use crate::store::{LoadOutcome, Lock, StateRecord, Store};
+use aurora_audit_chain::{AuditLog, OpenOutcome};
 
 /// Имя файла аварийного журнала в каталоге состояния.
 pub const AUDIT_FILE: &str = "emergency-audit.jsonl";

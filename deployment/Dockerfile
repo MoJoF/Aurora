@@ -17,20 +17,22 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core/Cargo.toml core/Cargo.toml
 COPY owner-auth/Cargo.toml owner-auth/Cargo.toml
+COPY audit-chain/Cargo.toml audit-chain/Cargo.toml
 COPY guardian/Cargo.toml guardian/Cargo.toml
 COPY admin/Cargo.toml admin/Cargo.toml
-RUN for crate in core owner-auth guardian admin; do \
+RUN for crate in core owner-auth audit-chain guardian admin; do \
       mkdir -p $crate/src && echo 'fn main() {}' > $crate/src/main.rs && touch $crate/src/lib.rs; \
     done \
  && cargo build --release --locked -p aurora-core -p aurora-guardian \
- && rm -rf core/src owner-auth/src guardian/src admin/src
+ && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src
 
 COPY core/src core/src
 COPY owner-auth/src owner-auth/src
+COPY audit-chain/src audit-chain/src
 COPY guardian/src guardian/src
 COPY admin/src admin/src
 # Обновляем время изменения, чтобы cargo пересобрал крейты после заглушек.
-RUN find core/src owner-auth/src guardian/src admin/src -name '*.rs' -exec touch {} + \
+RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src -name '*.rs' -exec touch {} + \
  && cargo build --release --locked -p aurora-core -p aurora-guardian
 
 # ---- Выполнение ----

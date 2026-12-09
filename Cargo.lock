@@ -21,6 +21,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurora-audit-chain"
+version = "0.0.1"
+dependencies = [
+ "aurora-owner-auth",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror",
+]
+
+[[package]]
 name = "aurora-core"
 version = "0.0.1"
 dependencies = [
@@ -39,11 +51,11 @@ dependencies = [
 name = "aurora-guardian"
 version = "0.0.1"
 dependencies = [
+ "aurora-audit-chain",
  "aurora-owner-auth",
  "rustix",
  "serde",
  "serde_json",
- "sha2",
  "tempfile",
  "thiserror",
  "tokio",

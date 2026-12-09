@@ -5,7 +5,8 @@
 //! команды владельца, останавливает `aurora` и не даёт ей запуститься, пока владелец не снимет блокировку.
 //! Не зависит от `aurora-core`, моделей и памяти.
 
-pub mod audit;
+/// Журнал с цепочкой хешей (общий крейт).
+pub use aurora_audit_chain as audit;
 pub mod config;
 pub mod controller;
 pub mod process;
