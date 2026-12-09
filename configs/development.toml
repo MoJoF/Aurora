@@ -1,0 +1,10 @@
+# Конфигурация окружения development. Секреты здесь не хранятся.
+environment = "development"
+
+[logging]
+level = "debug"
+format = "pretty"
+
+[shutdown]
+# Тайм-аут initialize/start/stop одного компонента, секунды (1..=300).
+component_timeout_secs = 10
