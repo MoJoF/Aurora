@@ -1,0 +1,3 @@
+# unwrap/expect запрещены в рабочем коде (CODING_STANDARDS.md §21), но допустимы в тестах.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

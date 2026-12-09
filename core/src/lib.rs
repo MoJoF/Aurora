@@ -1,8 +1,25 @@
 //! Aurora Core — центральное ядро Авроры.
 //!
 //! Спецификация: `docs/02-architecture/CORE_ARCHITECTURE.md`.
-//! Состояние: PHASE-00 — каркас сборки. Компоненты ядра (Bootstrap, Lifecycle,
-//! Module Registry, Event Bus и др.) реализуются в PHASE-01/PHASE-02.
+//! Архитектура первой версии: модульный монолит + отдельный процесс аварийной
+//! остановки (ADR-0005).
+//!
+//! Состояние: PHASE-01 — конфигурация, журналирование, категории ошибок,
+//! интерфейс компонента, состояния системы, запуск и штатная остановка.
+//! Реестр модулей, Event Bus, State Manager и др. — PHASE-02.
+
+pub mod component;
+pub mod config;
+pub mod error;
+pub mod launcher;
+pub mod lifecycle;
+pub mod logging;
+
+pub use component::{BoxFuture, Component, ComponentId, ComponentState};
+pub use config::{CoreConfig, Environment};
+pub use error::{ComponentError, CoreError, ErrorCategory};
+pub use launcher::Launcher;
+pub use lifecycle::SystemState;
 
 /// Версия сборки ядра (из `Cargo.toml` workspace).
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

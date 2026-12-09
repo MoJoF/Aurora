@@ -1,0 +1,10 @@
+# Конфигурация окружения production. Секреты здесь не хранятся.
+environment = "production"
+
+[logging]
+level = "info"
+format = "json"
+
+[shutdown]
+# Тайм-аут initialize/start/stop одного компонента, секунды (1..=300).
+component_timeout_secs = 30

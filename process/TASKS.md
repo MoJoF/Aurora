@@ -13,20 +13,24 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0004 | Cargo workspace, крейт `aurora-core`, бинарник `aurora` | DEVELOPMENT | HIGH | COMPLETED | `scripts/check.ps1`: fmt, clippy `-D warnings`, 1 тест — пройдены; `cargo run` выводит версию |
 | TASK-0005 | Отделение конфигурации и секретов от кода | SECURITY | HIGH | COMPLETED | `.gitignore` (исключены `.env*`, ключи), `.env.example`, `configs/README.md` |
 | TASK-0006 | Локальный PostgreSQL через Docker Compose | INFRASTRUCTURE | MEDIUM | REVIEW | `docker compose config` проверен (пароль обязателен, порт только на 127.0.0.1). Контейнер не запускался — понадобится в PHASE-04 |
-| TASK-0008 | Коммит результатов PHASE-00 и стратегия ветвления | DEVELOPMENT | HIGH | REVIEW | ADR-0006. Ветка `phase-00/project-setup` отправлена, открыт PR #1 в `main`; ждёт слияния владельцем |
+| TASK-0008 | Коммит результатов PHASE-00 и стратегия ветвления | DEVELOPMENT | HIGH | COMPLETED | ADR-0006. PR #1 слит владельцем в `main` (коммит слияния `ab6eb06`, 2026-12-09) |
 | TASK-0009 | Базовый CI | DEVELOPMENT | MEDIUM | COMPLETED | ADR-0007. Прогон 48274694234 в PR #1: ubuntu-latest и windows-latest — pass; по логам выполнены fmt, clippy, test (1 passed) |
 | TASK-0010 | Подтверждение ADR-0005 (монолит + отдельный guardian) | ARCHITECTURE | HIGH | COMPLETED | Утверждено владельцем 2026-12-09 |
 | TASK-0013 | Обновить реестр в `docs/10-project-management/PROJECT_STATUS.md` (DR-002) | ADMINISTRATIVE | LOW | BACKLOG | |
 
-## PHASE-01 — Базовый каркас (следующая)
+## PHASE-01 — Базовый каркас
 
-| ID | Задача | Приоритет | Статус | Зависимости |
+Ветка `phase-01/foundation`.
+
+| ID | Задача | Приоритет | Статус | Проверка / примечание |
 |---|---|---|---|---|
-| TASK-0007 | Configuration Manager: формат, загрузка по окружению, валидация | HIGH | READY | — |
-| TASK-0011 | Структурированное журналирование (корреляция, без утечек секретов) | HIGH | READY | — |
-| TASK-0014 | Классификация и обработка системных ошибок | HIGH | READY | — |
-| TASK-0015 | Базовые интерфейсы компонентов (трейт компонента, состояния жизненного цикла) | HIGH | READY | — |
-| TASK-0016 | Механизм запуска и штатной остановки процесса | HIGH | BACKLOG | TASK-0015 |
+| TASK-0007 | Загрузка конфигурации по окружению и её валидация | HIGH | COMPLETED | `core/src/config.rs`, 10 модульных + 4 интеграционных теста. Полноценный Configuration Manager (версии, откат) — PHASE-02 |
+| TASK-0011 | Структурированное журналирование | HIGH | COMPLETED | `core/src/logging.rs`; JSON-журнал проверен в контейнере. Корреляционные идентификаторы — TASK-0020 |
+| TASK-0014 | Классификация ошибок и коды выхода | HIGH | COMPLETED | `core/src/error.rs`, 3 теста; коды 0/78/70 проверены в контейнере и интеграционными тестами |
+| TASK-0015 | Интерфейс компонента, состояния компонента и системы | HIGH | COMPLETED | `component.rs`, `lifecycle.rs`; переходы проверяются, 9 тестов |
+| TASK-0016 | Запуск и штатная остановка | HIGH | COMPLETED | `launcher.rs`, 9 тестов (порядок, сбои, тайм-ауты); SIGTERM → код 0 проверен в контейнере |
+| TASK-0021 | Контейнерная конфигурация | MEDIUM | COMPLETED | `deployment/Dockerfile`: образ 120 МБ, процесс ~2,3 МБ RAM, uid 10001; проверка добавлена в CI |
+| TASK-0022 | Ручная проверка Ctrl+C на Windows | LOW | BACKLOG | Автоматически не проверялось: в тестах трудно послать Ctrl+C дочернему процессу на Windows. Путь SIGTERM проверен на Linux |
 
 ## Подготовительные спецификации (до соответствующих фаз)
 
@@ -36,3 +40,4 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0017 | Единый процесс авторизации действия (AUDIT-005) | PHASE-03 | BACKLOG |
 | TASK-0018 | Матрица владения данными (AUDIT-002) | PHASE-04 | BACKLOG |
 | TASK-0019 | Определение MVP | — | BACKLOG |
+| TASK-0020 | Корреляционные идентификаторы и trace_id в журналах | PHASE-02 (вместе с Event Bus) | BACKLOG |

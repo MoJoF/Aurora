@@ -2,7 +2,18 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
-## 2026-12-09
+## 2026-12-09 — PHASE-01 (ветка `phase-01/foundation`)
+
+- **CORE** — загрузка конфигурации по окружению (`AURORA_ENV` обязательна, строгая валидация), структурированные
+  журналы (JSON/pretty), категории ошибок и коды выхода, трейт `Component`, состояния компонентов и системы
+  с проверкой переходов, `Launcher`: запуск по порядку, остановка в обратном порядке с тайм-аутами.
+- **CORE** — обработка Ctrl+C и SIGTERM для штатной остановки.
+- **INFRASTRUCTURE** — `deployment/Dockerfile` (многоэтапная сборка, непривилегированный пользователь), `.dockerignore`.
+- **DEVELOPMENT** — CI: сборка образа, проверка кода 78 без окружения и штатной остановки по SIGTERM. `clippy.toml`.
+- **TECHNOLOGY** — ADR-0008: зависимости tokio, serde, toml, tracing, thiserror.
+- **TESTING** — 32 модульных и 4 интеграционных теста.
+
+## 2026-12-09 — PHASE-00 (PR #1, слит)
 
 - **PROJECT_MANAGEMENT** — создана папка `process/` с реестрами статуса, задач, решений и журналом (ADR-0001).
 - **DOCUMENTATION** — документация разложена по `docs/01-concept` … `docs/10-project-management`,

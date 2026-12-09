@@ -1,0 +1,375 @@
+//! Конфигурация ядра.
+//!
+//! Правила (`CODING_STANDARDS.md` §16, `CORE_ARCHITECTURE.md` §18):
+//! - окружение задаётся явно переменной `AURORA_ENV`, значения по умолчанию нет —
+//!   сервер не должен случайно запуститься с чужой конфигурацией;
+//! - файл окружения `<каталог>/<окружение>.toml` обязан объявить то же окружение;
+//! - неизвестные поля — ошибка (опечатка не должна молча превращаться в значение по умолчанию);
+//! - секреты в конфигурационных файлах не хранятся.
+//!
+//! Полноценный Configuration Manager (версии, откат, защита критических параметров)
+//! относится к PHASE-02.
+
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::str::FromStr;
+use std::time::Duration;
+
+use serde::Deserialize;
+
+/// Переменная окружения с именем окружения.
+pub const ENV_VAR_ENVIRONMENT: &str = "AURORA_ENV";
+/// Переменная окружения с каталогом конфигурации.
+pub const ENV_VAR_CONFIG_DIR: &str = "AURORA_CONFIG_DIR";
+/// Каталог конфигурации по умолчанию (относительно рабочего каталога).
+pub const DEFAULT_CONFIG_DIR: &str = "configs";
+
+/// Предельный размер файла конфигурации: защита от случайно подложенного большого файла.
+const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
+/// Допустимый диапазон тайм-аута штатной остановки, секунды.
+const SHUTDOWN_TIMEOUT_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=300;
+
+/// Окружение выполнения.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    Development,
+    Test,
+    Staging,
+    Production,
+}
+
+impl Environment {
+    /// Имя окружения, совпадающее с именем файла конфигурации.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Development => "development",
+            Self::Test => "test",
+            Self::Staging => "staging",
+            Self::Production => "production",
+        }
+    }
+
+    /// Определяет окружение по значению переменной `AURORA_ENV`.
+    pub fn from_env_value(value: Option<&str>) -> Result<Self, ConfigError> {
+        match value.map(str::trim) {
+            None | Some("") => Err(ConfigError::MissingEnvironment),
+            Some(v) => v.parse(),
+        }
+    }
+}
+
+impl FromStr for Environment {
+    type Err = ConfigError;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "development" => Ok(Self::Development),
+            "test" => Ok(Self::Test),
+            "staging" => Ok(Self::Staging),
+            "production" => Ok(Self::Production),
+            other => Err(ConfigError::InvalidEnvironment(other.to_owned())),
+        }
+    }
+}
+
+impl fmt::Display for Environment {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// Уровень журналирования.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevel {
+    Trace,
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+impl LogLevel {
+    /// Имя уровня в формате фильтра `tracing`.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Trace => "trace",
+            Self::Debug => "debug",
+            Self::Info => "info",
+            Self::Warn => "warn",
+            Self::Error => "error",
+        }
+    }
+}
+
+/// Формат журналов.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LogFormat {
+    /// Структурированный JSON, одна запись — одна строка (production).
+    Json,
+    /// Человекочитаемый формат (разработка).
+    Pretty,
+}
+
+/// Параметры журналирования.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LoggingConfig {
+    pub level: LogLevel,
+    pub format: LogFormat,
+}
+
+/// Параметры штатной остановки.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShutdownConfig {
+    /// Тайм-аут остановки одного компонента, секунды.
+    pub component_timeout_secs: u64,
+}
+
+impl ShutdownConfig {
+    /// Тайм-аут остановки одного компонента.
+    pub fn component_timeout(&self) -> Duration {
+        Duration::from_secs(self.component_timeout_secs)
+    }
+}
+
+/// Конфигурация ядра.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoreConfig {
+    /// Окружение, для которого предназначен файл.
+    pub environment: Environment,
+    pub logging: LoggingConfig,
+    pub shutdown: ShutdownConfig,
+}
+
+/// Ошибка конфигурации.
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error(
+        "не задано окружение: установите переменную {ENV_VAR_ENVIRONMENT} (development, test, staging, production)"
+    )]
+    MissingEnvironment,
+
+    #[error(
+        "неизвестное окружение `{0}` в {ENV_VAR_ENVIRONMENT}: допустимы development, test, staging, production"
+    )]
+    InvalidEnvironment(String),
+
+    #[error("не удалось прочитать файл конфигурации {path}: {source}")]
+    Read {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error(
+        "файл конфигурации {path} слишком большой: {size} байт (максимум {MAX_CONFIG_FILE_BYTES})"
+    )]
+    TooLarge { path: PathBuf, size: u64 },
+
+    #[error("ошибка разбора файла конфигурации {path}: {source}")]
+    Parse {
+        path: PathBuf,
+        #[source]
+        source: toml::de::Error,
+    },
+
+    #[error("файл {path} предназначен для окружения `{found}`, а запрошено `{expected}`")]
+    EnvironmentMismatch {
+        path: PathBuf,
+        expected: Environment,
+        found: Environment,
+    },
+
+    #[error("некорректный параметр `{field}`: {reason}")]
+    Invalid { field: &'static str, reason: String },
+}
+
+/// Путь к файлу конфигурации окружения.
+pub fn config_path(dir: &Path, environment: Environment) -> PathBuf {
+    dir.join(format!("{}.toml", environment.as_str()))
+}
+
+/// Загружает и проверяет конфигурацию окружения из каталога.
+pub fn load_from_dir(dir: &Path, environment: Environment) -> Result<CoreConfig, ConfigError> {
+    let path = config_path(dir, environment);
+    let read_err = |source| ConfigError::Read {
+        path: path.clone(),
+        source,
+    };
+
+    let size = std::fs::metadata(&path).map_err(read_err)?.len();
+    if size > MAX_CONFIG_FILE_BYTES {
+        return Err(ConfigError::TooLarge { path, size });
+    }
+    let text = std::fs::read_to_string(&path).map_err(read_err)?;
+    parse(&text, &path, environment)
+}
+
+/// Разбирает и проверяет текст конфигурации. `path` используется только в сообщениях.
+pub fn parse(text: &str, path: &Path, expected: Environment) -> Result<CoreConfig, ConfigError> {
+    let config: CoreConfig = toml::from_str(text).map_err(|source| ConfigError::Parse {
+        path: path.to_path_buf(),
+        source,
+    })?;
+
+    if config.environment != expected {
+        return Err(ConfigError::EnvironmentMismatch {
+            path: path.to_path_buf(),
+            expected,
+            found: config.environment,
+        });
+    }
+    validate(&config)?;
+    Ok(config)
+}
+
+fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
+    let timeout = config.shutdown.component_timeout_secs;
+    if !SHUTDOWN_TIMEOUT_RANGE_SECS.contains(&timeout) {
+        return Err(ConfigError::Invalid {
+            field: "shutdown.component_timeout_secs",
+            reason: format!(
+                "значение {timeout} вне диапазона {}..={}",
+                SHUTDOWN_TIMEOUT_RANGE_SECS.start(),
+                SHUTDOWN_TIMEOUT_RANGE_SECS.end()
+            ),
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const VALID: &str = r#"
+environment = "development"
+
+[logging]
+level = "debug"
+format = "pretty"
+
+[shutdown]
+component_timeout_secs = 10
+"#;
+
+    fn path() -> PathBuf {
+        PathBuf::from("development.toml")
+    }
+
+    #[test]
+    fn parses_valid_config() {
+        let cfg = parse(VALID, &path(), Environment::Development).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.logging.level, LogLevel::Debug);
+        assert_eq!(cfg.logging.format, LogFormat::Pretty);
+        assert_eq!(cfg.shutdown.component_timeout(), Duration::from_secs(10));
+    }
+
+    #[test]
+    fn environment_is_required() {
+        assert!(matches!(
+            Environment::from_env_value(None),
+            Err(ConfigError::MissingEnvironment)
+        ));
+        assert!(matches!(
+            Environment::from_env_value(Some("  ")),
+            Err(ConfigError::MissingEnvironment)
+        ));
+    }
+
+    #[test]
+    fn unknown_environment_is_rejected() {
+        assert!(matches!(
+            Environment::from_env_value(Some("prod")),
+            Err(ConfigError::InvalidEnvironment(v)) if v == "prod"
+        ));
+        assert_eq!(
+            Environment::from_env_value(Some(" production ")).ok(),
+            Some(Environment::Production)
+        );
+    }
+
+    #[test]
+    fn file_for_other_environment_is_rejected() {
+        let err = parse(VALID, &path(), Environment::Production);
+        assert!(matches!(err, Err(ConfigError::EnvironmentMismatch { .. })));
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected() {
+        let text = VALID.replace("[shutdown]", "[shutdown]\ncomponent_timout_secs = 5");
+        assert!(matches!(
+            parse(&text, &path(), Environment::Development),
+            Err(ConfigError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn missing_section_is_rejected() {
+        let text =
+            "environment = \"development\"\n[logging]\nlevel = \"info\"\nformat = \"json\"\n";
+        assert!(matches!(
+            parse(text, &path(), Environment::Development),
+            Err(ConfigError::Parse { .. })
+        ));
+    }
+
+    #[test]
+    fn shutdown_timeout_bounds_are_enforced() {
+        for bad in ["0", "301"] {
+            let text = VALID.replace("= 10", &format!("= {bad}"));
+            assert!(matches!(
+                parse(&text, &path(), Environment::Development),
+                Err(ConfigError::Invalid {
+                    field: "shutdown.component_timeout_secs",
+                    ..
+                })
+            ));
+        }
+        for good in ["1", "300"] {
+            let text = VALID.replace("= 10", &format!("= {good}"));
+            assert!(parse(&text, &path(), Environment::Development).is_ok());
+        }
+    }
+
+    #[test]
+    fn loads_from_directory() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        std::fs::write(dir.path().join("development.toml"), VALID)
+            .unwrap_or_else(|e| panic!("{e}"));
+        let cfg = load_from_dir(dir.path(), Environment::Development);
+        assert!(cfg.is_ok());
+        assert!(matches!(
+            load_from_dir(dir.path(), Environment::Test),
+            Err(ConfigError::Read { .. })
+        ));
+    }
+
+    #[test]
+    fn oversized_file_is_rejected() {
+        let dir = tempfile::tempdir().unwrap_or_else(|e| panic!("{e}"));
+        let big = format!("{VALID}\n#{}", "x".repeat(MAX_CONFIG_FILE_BYTES as usize));
+        std::fs::write(dir.path().join("development.toml"), big).unwrap_or_else(|e| panic!("{e}"));
+        assert!(matches!(
+            load_from_dir(dir.path(), Environment::Development),
+            Err(ConfigError::TooLarge { .. })
+        ));
+    }
+
+    #[test]
+    fn repository_configs_are_valid() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(DEFAULT_CONFIG_DIR);
+        for env in [Environment::Development, Environment::Production] {
+            if let Err(e) = load_from_dir(&dir, env) {
+                panic!("configs/{env}.toml: {e}");
+            }
+        }
+    }
+}
