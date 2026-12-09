@@ -7,7 +7,8 @@
 //! все его зависимости.
 //!
 //! Команды управления ([`ControlHandle`]) — административная возможность.
-//! Ядро не выдаёт её компонентам; проверка полномочий отправителя — PHASE-03.
+//! Ядро не выдаёт её компонентам, а исполняет только команды с разрешением
+//! [`Authorized`] от Permission Manager (`AUTHORIZATION_PROCESS.md` §3.1).
 
 use std::time::Instant;
 
@@ -21,6 +22,7 @@ use crate::error::CoreError;
 use crate::error_handler::Recovery;
 use crate::event::{CorrelationId, Severity, types};
 use crate::lifecycle::SystemState;
+use crate::security::{Authorized, Protected, ProtectedAction, Resource};
 
 /// Ёмкость очереди команд управления.
 pub(super) const CONTROL_QUEUE: usize = 16;
@@ -44,6 +46,26 @@ impl ControlCommand {
             Self::Restart => "restart",
             Self::Disable => "disable",
         }
+    }
+}
+
+/// Команда управления конкретным компонентом — защищённая операция.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComponentControl {
+    pub command: ControlCommand,
+    pub component: ComponentId,
+}
+
+impl Protected for ComponentControl {
+    fn action(&self) -> ProtectedAction {
+        match self.command {
+            ControlCommand::Stop => ProtectedAction::ComponentStop,
+            ControlCommand::Restart => ProtectedAction::ComponentRestart,
+            ControlCommand::Disable => ProtectedAction::ComponentDisable,
+        }
+    }
+    fn resource(&self) -> Resource {
+        Resource::Component(self.component.clone())
     }
 }
 
@@ -79,13 +101,10 @@ impl ControlHandle {
         Self { sender }
     }
 
-    /// Выполняет команду и ждёт результата. Команды, отправленные до запуска
+    /// Выполняет разрешённую команду и ждёт результата. Команды, отправленные до запуска
     /// системы, выполняются после её перехода в рабочее состояние.
-    pub async fn send(
-        &self,
-        command: ControlCommand,
-        component: ComponentId,
-    ) -> Result<(), ControlError> {
+    pub async fn send(&self, authorized: Authorized<ComponentControl>) -> Result<(), ControlError> {
+        let ComponentControl { command, component } = authorized.into_operation();
         let (reply, response) = oneshot::channel();
         self.sender
             .send(ControlRequest {

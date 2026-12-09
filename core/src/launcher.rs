@@ -43,7 +43,7 @@ use crate::manifest::ComponentManifest;
 use crate::state::{StateManager, StateView};
 
 use supervision::{CONTROL_QUEUE, ControlRequest};
-pub use supervision::{ControlCommand, ControlError, ControlHandle};
+pub use supervision::{ComponentControl, ControlCommand, ControlError, ControlHandle};
 
 /// Параметры работы ядра.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -589,8 +589,14 @@ mod tests {
     use crate::component::Health;
     use crate::error::ErrorCategory;
     use crate::manifest::Version;
+    use crate::security::Authorized;
 
     type Journal = Arc<Mutex<Vec<String>>>;
+
+    /// Команда управления с разрешением (проверка полномочий — в тестах `security`).
+    fn authorized(command: ControlCommand, component: ComponentId) -> Authorized<ComponentControl> {
+        Authorized::for_tests(ComponentControl { command, component })
+    }
 
     /// Сценарий ответа на проверку состояния.
     #[derive(Debug, Clone)]
@@ -1485,7 +1491,7 @@ mod tests {
             .run(async {
                 // Остановка зависимости останавливает зависящий компонент.
                 control
-                    .send(ControlCommand::Stop, id("storage"))
+                    .send(authorized(ControlCommand::Stop, id("storage")))
                     .await
                     .unwrap();
                 assert_eq!(state_of(&view, "storage"), ComponentState::Stopped);
@@ -1498,18 +1504,18 @@ mod tests {
 
                 // Нельзя запустить компонент, пока не работает его зависимость.
                 let err = control
-                    .send(ControlCommand::Restart, id("api"))
+                    .send(authorized(ControlCommand::Restart, id("api")))
                     .await
                     .unwrap_err();
                 assert!(err.to_string().contains("storage"), "{err}");
                 assert_eq!(state_of(&view, "api"), ComponentState::Stopped);
 
                 control
-                    .send(ControlCommand::Restart, id("storage"))
+                    .send(authorized(ControlCommand::Restart, id("storage")))
                     .await
                     .unwrap();
                 control
-                    .send(ControlCommand::Restart, id("api"))
+                    .send(authorized(ControlCommand::Restart, id("api")))
                     .await
                     .unwrap();
                 assert_eq!(view.snapshot().system, SystemState::Running);
@@ -1517,7 +1523,7 @@ mod tests {
                 // Отключённый владельцем компонент не делает систему Degraded,
                 // но зависящий от него остановлен — это уже деградация.
                 control
-                    .send(ControlCommand::Disable, id("storage"))
+                    .send(authorized(ControlCommand::Disable, id("storage")))
                     .await
                     .unwrap();
                 assert_eq!(state_of(&view, "storage"), ComponentState::Disabled);
@@ -1526,13 +1532,15 @@ mod tests {
 
                 // Отключённый можно вернуть явной командой.
                 control
-                    .send(ControlCommand::Restart, id("storage"))
+                    .send(authorized(ControlCommand::Restart, id("storage")))
                     .await
                     .unwrap();
                 assert_eq!(state_of(&view, "storage"), ComponentState::Active);
 
                 assert!(matches!(
-                    control.send(ControlCommand::Stop, id("ghost")).await,
+                    control
+                        .send(authorized(ControlCommand::Stop, id("ghost")))
+                        .await,
                     Err(ControlError::UnknownComponent(_))
                 ));
             })
@@ -1549,7 +1557,9 @@ mod tests {
         launcher.run(async {}).await.unwrap();
         drop(launcher);
         assert!(matches!(
-            control.send(ControlCommand::Stop, id("x")).await,
+            control
+                .send(authorized(ControlCommand::Stop, id("x")))
+                .await,
             Err(ControlError::NotRunning)
         ));
     }
@@ -1587,7 +1597,7 @@ mod tests {
                 for round in 0..20 {
                     let target = if round % 2 == 0 { "storage" } else { "api" };
                     control
-                        .send(ControlCommand::Restart, id(target))
+                        .send(authorized(ControlCommand::Restart, id(target)))
                         .await
                         .unwrap();
                     let snap = view.snapshot();
@@ -1602,11 +1612,11 @@ mod tests {
                 // Автоматический перезапуск по неисправности в том же цикле.
                 ticks(1).await;
                 control
-                    .send(ControlCommand::Stop, id("storage"))
+                    .send(authorized(ControlCommand::Stop, id("storage")))
                     .await
                     .unwrap();
                 control
-                    .send(ControlCommand::Restart, id("storage"))
+                    .send(authorized(ControlCommand::Restart, id("storage")))
                     .await
                     .unwrap();
             })
