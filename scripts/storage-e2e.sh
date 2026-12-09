@@ -9,6 +9,9 @@
 # Пароли в этой проверке передаются переменными окружения (секрет может быть задан и так);
 # в рабочем развёртывании — файлами (<ИМЯ>_FILE), см. deployment/README.md. Ключ Авроры — файлом.
 set -euo pipefail
+# Поиск в выводе команды: вход читается целиком. `cmd | grep -q` при pipefail ненадёжен — grep выходит на первом
+# совпадении, команда получает SIGPIPE, и конвейер считается неуспешным, хотя строка найдена.
+contains() { local text; text=$(cat); grep -q -- "$1" <<<"$text"; }
 
 CORE_IMAGE=${1:?укажите образ ядра}
 BACKUP_IMAGE=${2:?укажите образ резервирования}
@@ -143,7 +146,7 @@ core_refuses() {
   docker wait "$CORE" >/dev/null
   code=$(docker inspect -f '{{.State.ExitCode}}' "$CORE")
   [ "$code" -eq "$1" ] || fail "ядро: ожидался код $1, получен $code"
-  docker logs "$CORE" 2>&1 | grep -q "$2" || fail "в журнале ядра нет «$2»"
+  docker logs "$CORE" 2>&1 | contains "$2" || fail "в журнале ядра нет «$2»"
 }
 # Ждёт, пока в system.instances не станет $1 записей в состоянии running.
 wait_running() {
@@ -175,7 +178,7 @@ PUBLIC_KEY=$(json_field public_key "$out")
 [ -n "$PUBLIC_KEY" ] || fail "keygen: нет открытого ключа: $out"
 mode=$(docker run --rm -v "$KEYS:/keys:ro" --entrypoint stat "$CORE_IMAGE" -c '%a %u' /keys/identity_key)
 [ "$mode" = "600 10001" ] || fail "права файла ключа: $mode"
-expect_code 1 identity keygen /keys/identity_key | grep -q "не перезаписан" || fail "ключ перезаписан"
+expect_code 1 identity keygen /keys/identity_key | contains "не перезаписан" || fail "ключ перезаписан"
 pass "ключ Авроры создан (права 600), повторное создание не перезаписывает файл"
 
 # --- 2. Ядро не запускается на неподготовленной базе ---
@@ -188,9 +191,9 @@ pass "ядро не работает с неподготовленной баз�
 
 # --- 3. Миграции владельцем: пустая база — без копии; повтор — ничего не делает ---
 out=$(backup migrate)
-echo "$out" | grep -q '"applied":\[1,2,3,4\]' || fail "первая миграция: $out"
+echo "$out" | contains '"applied":\[1,2,3,4\]' || fail "первая миграция: $out"
 out=$(backup migrate)
-echo "$out" | grep -q '"applied":\[\]' || fail "повторная миграция: $out"
+echo "$out" | contains '"applied":\[\]' || fail "повторная миграция: $out"
 backup provision-roles
 pass "миграции применены владельцем, роли получили пароли"
 
@@ -205,8 +208,8 @@ out=$(identity init --reason "первый запуск")
 AURORA_ID=$(json_field aurora_id "$out")
 [ -n "$AURORA_ID" ] || fail "init: нет aurora_id: $out"
 [ "$(json_field public_key "$out")" = "$PUBLIC_KEY" ] || fail "init: ключ не тот: $out"
-expect_code 1 identity init | grep -q "уже существует" || fail "повторное создание не отклонено"
-identity verify | grep -q '"status": "ok"' || fail "verify после создания"
+expect_code 1 identity init | contains "уже существует" || fail "повторное создание не отклонено"
+identity verify | contains '"status": "ok"' || fail "verify после создания"
 pass "идентичность $AURORA_ID создана владельцем; повторное создание отклонено"
 
 # --- 6. Без личности ядро не запускается; начальный профиль создаёт владелец, один раз ---
@@ -215,13 +218,13 @@ core_refuses 78 "aurora personality init"
 [ "$(sql "SELECT count(*) FROM system.instances")" = "0" ] || fail "экземпляр без личности"
 out=$(personality init --reason "первый запуск")
 [ "$(json_field profile_version "$out")" = "1" ] || fail "personality init: $out"
-expect_code 1 personality init | grep -q "уже создана" || fail "повторное создание личности не отклонено"
-personality verify | grep -q '"status": "ok"' || fail "personality verify после создания"
+expect_code 1 personality init | contains "уже создана" || fail "повторное создание личности не отклонено"
+personality verify | contains '"status": "ok"' || fail "personality verify после создания"
 # Выбор владельца (PERSONALITY_V1.md §3.1): спокойная эмоциональность, дружба.
 out=$(personality show)
-echo "$out" | tr -d ' \n' | grep -q '"key":"emotional-expressiveness","kind":"trait","name":"[^"]*","stability":"[a-z]*","strength":25' \
+echo "$out" | tr -d ' \n' | contains '"key":"emotional-expressiveness","kind":"trait","name":"[^"]*","stability":"[a-z]*","strength":25' \
   || fail "в профиле нет выбора владельца: $out"
-echo "$out" | grep -q '"basis": "friend"' || fail "в профиле нет основы отношений: $out"
+echo "$out" | contains '"basis": "friend"' || fail "в профиле нет основы отношений: $out"
 pass "без личности ядро не запускается (код 78); начальный профиль создан владельцем, повтор отклонён"
 
 # --- 7. Ядро проверяет идентичность и личность, регистрирует экземпляр как представителя идентичности ---
@@ -229,12 +232,12 @@ start_core
 wait_running 1
 FIRST_ID=$(sql "SELECT id FROM system.instances")
 [ "$(sql "SELECT aurora_id FROM system.instances")" = "$AURORA_ID" ] || fail "экземпляр не связан с идентичностью"
-docker logs "$CORE" 2>&1 | grep -q "личность проверена" || fail "ядро не проверило личность"
-docker logs "$CORE" 2>&1 | grep -q "память проверена" || fail "ядро не проверило память"
+docker logs "$CORE" 2>&1 | contains "личность проверена" || fail "ядро не проверило личность"
+docker logs "$CORE" 2>&1 | contains "память проверена" || fail "ядро не проверило память"
 pass "ядро проверило личность и память, зарегистрировало экземпляр $FIRST_ID идентичности $AURORA_ID"
 
 # --- 7a. Память: запись владельцем, поиск, противоречие, стирание содержания (MEMORY_V1.md §10) ---
-memory verify | grep -q '"events": 0' || fail "память до первой записи не пуста"
+memory verify | contains '"events": 0' || fail "память до первой записи не пуста"
 cat > "$WORK/jazz.json" <<'JSON'
 {"kind":"fact","summary":"Владелец любит джаз","subject":"owner","attribute":"favorite-music","value":"джаз","basis":"confirmed"}
 JSON
@@ -247,18 +250,18 @@ JSON
 out=$(memory remember - --reason "владелец рассказал" < "$WORK/jazz.json")
 JAZZ=$(json_field id "$out")
 [ "$(json_field seq "$out")" = "1" ] && [ -n "$JAZZ" ] || fail "memory remember: $out"
-expect_code 1 memory remember - < "$WORK/jazz.json" | grep -q "уже есть среди действующих" || fail "дубликат не отклонён"
+expect_code 1 memory remember - < "$WORK/jazz.json" | contains "уже есть среди действующих" || fail "дубликат не отклонён"
 out=$(memory remember - < "$WORK/rock.json")
-echo "$out" | grep -q '"property": "owner.favorite-music"' || fail "противоречие не названо при записи: $out"
-memory conflicts | grep -q '"count": 1' || fail "противоречие не видно в conflicts"
+echo "$out" | contains '"property": "owner.favorite-music"' || fail "противоречие не названо при записи: $out"
+memory conflicts | contains '"count": 1' || fail "противоречие не видно в conflicts"
 out=$(memory recall "джаз")
-echo "$out" | grep -q '"count": 1' && echo "$out" | grep -q "$JAZZ" || fail "поиск не нашёл воспоминание: $out"
+echo "$out" | contains '"count": 1' && echo "$out" | contains "$JAZZ" || fail "поиск не нашёл воспоминание: $out"
 out=$(memory remember - < "$WORK/private.json")
 PRIVATE=$(json_field id "$out")
-expect_code 2 memory erase "$PRIVATE" | grep -q "основание" || fail "стирание без основания не отклонено"
+expect_code 2 memory erase "$PRIVATE" | contains "основание" || fail "стирание без основания не отклонено"
 out=$(memory erase "$PRIVATE" --reason "владелец попросил забыть")
-echo "$out" | grep -q '"backups"' || fail "в отчёте о стирании нет сведений о копиях: $out"
-memory recall "праздник" --all | grep -q '"count": 0' || fail "стёртое содержание находится поиском"
+echo "$out" | contains '"backups"' || fail "в отчёте о стирании нет сведений о копиях: $out"
+memory recall "праздник" --all | contains '"count": 0' || fail "стёртое содержание находится поиском"
 [ "$(sql "SELECT count(*) FROM memory.records WHERE record_id = '$PRIVATE' AND summary IS NULL AND status = 'erased'")" = "1" ] \
   || fail "содержание не стёрто в таблице"
 out=$(memory verify)
@@ -269,10 +272,10 @@ pass "память: запись, отказ от дубликата, проти
 # --- 8. Копия создаётся и проверяется восстановлением в отдельный экземпляр ---
 COPY_A=$(backup create 2>/dev/null | tail -1)
 line=$(backup list | grep "$COPY_A")
-echo "$line" | grep -q '"verification":"verified"' || fail "копия $COPY_A не проверена: $line"
-echo "$line" | grep -q "\"aurora_id\":\"$AURORA_ID\"" || fail "в каталоге нет идентичности копии: $line"
-echo "$line" | grep -q '"profile_version":1' || fail "в каталоге нет личности копии: $line"
-echo "$line" | grep -q "\"memory_events\":$MEMORY_EVENTS" || fail "в каталоге нет памяти копии: $line"
+echo "$line" | contains '"verification":"verified"' || fail "копия $COPY_A не проверена: $line"
+echo "$line" | contains "\"aurora_id\":\"$AURORA_ID\"" || fail "в каталоге нет идентичности копии: $line"
+echo "$line" | contains '"profile_version":1' || fail "в каталоге нет личности копии: $line"
+echo "$line" | contains "\"memory_events\":$MEMORY_EVENTS" || fail "в каталоге нет памяти копии: $line"
 pass "копия $COPY_A создана и проверена, идентичность, личность и память отмечены в каталоге"
 
 # --- 9. Штатная остановка отмечает экземпляр ---
@@ -285,7 +288,7 @@ sql "DELETE FROM system.instances" >/dev/null
 start_core
 wait_running 1
 out=$(backup_refused restore "$COPY_A")
-echo "$out" | grep -q "ядро подключено" || fail "ожидался отказ из-за подключённого ядра: $out"
+echo "$out" | contains "ядро подключено" || fail "ожидался отказ из-за подключённого ядра: $out"
 stop_core
 pass "восстановление при подключённом ядре отклонено"
 
@@ -312,25 +315,25 @@ cat > "$WORK/change.json" <<'JSON'
 JSON
 out=$(personality change - --reason "владелец рассказал о звёздах" < "$WORK/change.json")
 [ "$(json_field profile_version "$out")" = "2" ] || fail "personality change: $out"
-expect_code 2 personality change - < "$WORK/change.json" | grep -q "основание" || fail "изменение без основания не отклонено"
+expect_code 2 personality change - < "$WORK/change.json" | contains "основание" || fail "изменение без основания не отклонено"
 out=$(personality history)
-echo "$out" | grep -q '"initiator": "owner-console"' || fail "в истории нет инициатора: $out"
-echo "$out" | grep -q "владелец рассказал о звёздах" || fail "в истории нет основания: $out"
+echo "$out" | contains '"initiator": "owner-console"' || fail "в истории нет инициатора: $out"
+echo "$out" | contains "владелец рассказал о звёздах" || fail "в истории нет основания: $out"
 # В восстановленной копии экземпляр $FIRST_ID отмечен работающим (копия сделана при работающем ядре).
 start_core
 wait_running 2
-docker logs "$CORE" 2>&1 | grep -q '"profile_version":2' || fail "ядро не загрузило профиль версии 2"
+docker logs "$CORE" 2>&1 | contains '"profile_version":2' || fail "ядро не загрузило профиль версии 2"
 stop_core
 # Подмена силы черты администратором базы.
 sql "UPDATE personality.events SET payload = convert_to(replace(convert_from(payload, 'UTF8'), '\"strength\":25', '\"strength\":90'), 'UTF8') WHERE seq = 1" >/dev/null
 core_refuses 70 "нарушена целостность личности"
-expect_code 1 personality verify | grep -q "нарушена целостность личности" || fail "personality verify не обнаружил подмену"
+expect_code 1 personality verify | contains "нарушена целостность личности" || fail "personality verify не обнаружил подмену"
 backup_refused create >/dev/null
-backup list | grep '"verification":"failed' | grep -q "личность в копии не прошла проверку" \
+backup list | grep '"verification":"failed' | contains "личность в копии не прошла проверку" \
   || fail "копия базы с подменённой личностью не отмечена ненадёжной"
 backup restore "$COPY_A" >/dev/null
 out=$(personality verify)
-echo "$out" | grep -q '"status": "ok"' || fail "после восстановления личность не цела: $out"
+echo "$out" | contains '"status": "ok"' || fail "после восстановления личность не цела: $out"
 [ "$(json_field profile_version "$out")" = "1" ] || fail "личность не вернулась к версии копии: $out"
 pass "владелец изменил личность (версия 2); подмена её истории — ядро не запускается (код 70), копия ненадёжна; восстановление вернуло профиль версии 1"
 
@@ -339,14 +342,14 @@ memory remember - --reason "после копии" < "$WORK/private.json" >/dev/
 [ "$(json_field events "$(memory verify)")" = "$((MEMORY_EVENTS + 1))" ] || fail "запись после копии не добавила событие"
 sql "UPDATE memory.records SET value = 'попса', summary = 'Владелец любит попсу' WHERE record_id = '$JAZZ'" >/dev/null
 core_refuses 70 "память не подтверждена"
-expect_code 1 memory verify | grep -q "нарушена целостность памяти" || fail "memory verify не обнаружил подмену"
+expect_code 1 memory verify | contains "нарушена целостность памяти" || fail "memory verify не обнаружил подмену"
 backup_refused create >/dev/null
-backup list | grep '"verification":"failed' | grep -q "память в копии не прошла проверку" \
+backup list | grep '"verification":"failed' | contains "память в копии не прошла проверку" \
   || fail "копия базы с подменённой памятью не отмечена ненадёжной"
 backup restore "$COPY_A" >/dev/null
 out=$(memory verify)
 [ "$(json_field events "$out")" = "$MEMORY_EVENTS" ] || fail "память не вернулась к состоянию копии: $out"
-memory recall "джаз" | grep -q "$JAZZ" || fail "после восстановления воспоминание не находится"
+memory recall "джаз" | contains "$JAZZ" || fail "после восстановления воспоминание не находится"
 start_core
 wait_running 2
 stop_core
@@ -355,12 +358,12 @@ pass "подмена содержания памяти — ядро не зап�
 # --- 14. Подмена истории идентичности обнаруживается; копия подменённой базы ненадёжна; восстановление исправляет ---
 sql "UPDATE identity.events SET payload = convert_to(replace(convert_from(payload, 'UTF8'), 'Аврора', 'Другая'), 'UTF8')" >/dev/null
 core_refuses 70 "нарушена целостность идентичности"
-expect_code 1 identity verify | grep -q "нарушена целостность" || fail "verify не обнаружил подмену"
+expect_code 1 identity verify | contains "нарушена целостность" || fail "verify не обнаружил подмену"
 backup_refused create >/dev/null
-backup list | grep '"verification":"failed' | grep -q "идентичность в копии не прошла проверку" \
+backup list | grep '"verification":"failed' | contains "идентичность в копии не прошла проверку" \
   || fail "копия подменённой базы не отмечена ненадёжной"
 backup restore "$COPY_A" >/dev/null
-identity verify | grep -q '"status": "ok"' || fail "после восстановления идентичность не цела"
+identity verify | contains '"status": "ok"' || fail "после восстановления идентичность не цела"
 pass "подмена истории: ядро не запускается (код 70), копия ненадёжна; восстановление из $COPY_A вернуло целую историю"
 
 # --- 15. Чужая идентичность: восстановление поверх неё отклоняется; без идентичности — разрешено ---
@@ -369,7 +372,7 @@ sql "$WIPE" >/dev/null
 KEY=other_key identity keygen /keys/other_key >/dev/null
 OTHER_ID=$(json_field aurora_id "$(KEY=other_key identity init)")
 [ -n "$OTHER_ID" ] && [ "$OTHER_ID" != "$AURORA_ID" ] || fail "вторая идентичность не создана"
-backup_refused restore "$COPY_A" | grep -q "другой идентичности" || fail "восстановление чужой идентичности не отклонено"
+backup_refused restore "$COPY_A" | contains "другой идентичности" || fail "восстановление чужой идентичности не отклонено"
 [ "$(sql "SELECT aurora_id FROM identity.aurora")" = "$OTHER_ID" ] || fail "отклонённое восстановление изменило базу"
 sql "$WIPE" >/dev/null
 backup restore "$COPY_A" >/dev/null
@@ -388,22 +391,22 @@ core_refuses 70 "прежний ключ версии 1"
 KEY=identity_key_2 start_core
 wait_running 2
 stop_core
-KEY=identity_key_2 identity verify | grep -q '"status": "ok"' || fail "verify с новым ключом"
+KEY=identity_key_2 identity verify | contains '"status": "ok"' || fail "verify с новым ключом"
 # История личности, подписанная прежним ключом, остаётся верной; новые изменения подписываются новым ключом,
 # прежний ключ их подписать не может.
-KEY=identity_key_2 personality verify | grep -q '"status": "ok"' || fail "personality verify с новым ключом"
-expect_code 1 personality change - --reason "старым ключом" < "$WORK/change.json" | grep -q "версии 1" \
+KEY=identity_key_2 personality verify | contains '"status": "ok"' || fail "personality verify с новым ключом"
+expect_code 1 personality change - --reason "старым ключом" < "$WORK/change.json" | contains "версии 1" \
   || fail "прежний ключ подписал изменение личности"
 out=$(KEY=identity_key_2 personality change - --reason "новым ключом" < "$WORK/change.json")
 [ "$(json_field profile_version "$out")" = "2" ] || fail "изменение новым ключом: $out"
-KEY=identity_key_2 personality history --limit 1 | grep -q '"key_version": 2' || fail "событие не подписано ключом версии 2"
+KEY=identity_key_2 personality history --limit 1 | contains '"key_version": 2' || fail "событие не подписано ключом версии 2"
 # То же для памяти.
-KEY=identity_key_2 memory verify | grep -q '"status": "ok"' || fail "memory verify с новым ключом"
-expect_code 1 memory remember - --reason "старым ключом" < "$WORK/private.json" | grep -q "версии 1" \
+KEY=identity_key_2 memory verify | contains '"status": "ok"' || fail "memory verify с новым ключом"
+expect_code 1 memory remember - --reason "старым ключом" < "$WORK/private.json" | contains "версии 1" \
   || fail "прежний ключ подписал запись памяти"
 KEY=identity_key_2 memory remember - --reason "новым ключом" < "$WORK/private.json" >/dev/null
-KEY=identity_key_2 memory history --limit 1 | grep -q '"key_version": 2' || fail "событие памяти не подписано ключом версии 2"
-KEY=identity_key_2 memory verify | grep -q '"status": "ok"' || fail "memory verify после записи новым ключом"
+KEY=identity_key_2 memory history --limit 1 | contains '"key_version": 2' || fail "событие памяти не подписано ключом версии 2"
+KEY=identity_key_2 memory verify | contains '"status": "ok"' || fail "memory verify после записи новым ключом"
 pass "ключ сменён (версия 2), прежний ключ отклоняется; истории личности и памяти верны, новые события подписаны новым ключом"
 
 # --- 17. Испорченная копия обнаруживается и не используется ---
@@ -411,10 +414,10 @@ COPY_B=$(backup create 2>/dev/null | tail -1)
 docker run --rm -v "$VOLUME:/var/lib/aurora-backup" --entrypoint sh "$BACKUP_IMAGE" \
   -c "printf 'x' >> /var/lib/aurora-backup/copies/$COPY_B.dump"
 backup_refused verify "$COPY_B" >/dev/null
-backup list | grep "$COPY_B" | grep -q '"verification":"failed' || fail "испорченная копия не отмечена"
+backup list | grep "$COPY_B" | contains '"verification":"failed' || fail "испорченная копия не отмечена"
 backup_refused restore "$COPY_B" >/dev/null
 out=$(backup_refused check)
-echo "$out" | grep -q "$COPY_B" || fail "проверка целостности не назвала испорченную копию: $out"
+echo "$out" | contains "$COPY_B" || fail "проверка целостности не назвала испорченную копию: $out"
 pass "испорченная копия $COPY_B отмечена ненадёжной, восстановление из неё отклонено"
 
 # --- 18. Плановое резервирование и штатная остановка процесса ---
@@ -422,16 +425,16 @@ docker run -d --name "$SERVE" --network "$NET" -v "$VOLUME:/var/lib/aurora-backu
   -e AURORA_DB_HOST="$PG" -e AURORA_DB_NAME="$DB" -e AURORA_BACKUP_DB_PASSWORD="$BACKUP_PW" \
   -e AURORA_BACKUP_INTERVAL_SECS=3600 "$BACKUP_IMAGE" >/dev/null
 for _ in $(seq 1 120); do
-  docker logs "$SERVE" 2>&1 | grep -q "плановая копия создана и проверена" && break
+  docker logs "$SERVE" 2>&1 | contains "плановая копия создана и проверена" && break
   sleep 0.5
 done
-docker logs "$SERVE" 2>&1 | grep -q "плановая копия создана и проверена" || {
+docker logs "$SERVE" 2>&1 | contains "плановая копия создана и проверена" || {
   docker logs "$SERVE" 2>&1 | tail -20 >&2
   fail "плановая копия не создана"
 }
 docker stop -t 20 "$SERVE" >/dev/null
 [ "$(docker inspect -f '{{.State.ExitCode}}' "$SERVE")" -eq 0 ] || fail "процесс резервирования не остановился штатно"
-backup list | grep '"kind":"scheduled"' | grep -q '"verification":"verified"' || fail "плановой проверенной копии нет"
+backup list | grep '"kind":"scheduled"' | contains '"verification":"verified"' || fail "плановой проверенной копии нет"
 pass "плановая копия создана и проверена; остановка процесса — код 0"
 
 # --- 19. Миграция непустой базы: сначала проверенная копия; схема новее программы — отказ ---
@@ -446,7 +449,7 @@ out=$(backup migrate 2>&1)
 code=$?
 set -e
 [ "$code" -ne 0 ] || fail "миграция схемы новее программы должна быть отклонена: $out"
-backup list | grep '"kind":"pre-migration"' | grep -q '"verification":"verified"' \
+backup list | grep '"kind":"pre-migration"' | contains '"verification":"verified"' \
   || fail "перед миграцией не создана проверенная копия: $out"
 [ "$(sql "SELECT count(*) FROM system.instances")" = "$INSTANCES" ] || fail "неудачная миграция изменила данные"
 pass "перед миграцией создана и проверена копия; миграция схемы новее программы отклонена (код $code), данные не изменены"

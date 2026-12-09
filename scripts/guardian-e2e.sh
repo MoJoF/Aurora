@@ -4,6 +4,9 @@
 # Использование: scripts/guardian-e2e.sh <образ> <путь к aurora-admin>
 # Требования: Docker, свободный порт 127.0.0.1:17070. Создаёт и удаляет контейнер и том.
 set -euo pipefail
+# Поиск в выводе команды: вход читается целиком. `cmd | grep -q` при pipefail ненадёжен — grep выходит на первом
+# совпадении, команда получает SIGPIPE, и конвейер считается неуспешным, хотя строка найдена.
+contains() { local text; text=$(cat); grep -q -- "$1" <<<"$text"; }
 
 IMAGE=${1:?укажите образ}
 ADMIN=${2:?укажите путь к aurora-admin}
@@ -90,7 +93,7 @@ pass "без конфигурации guardian отказывается запу
 # --- 2. Запуск: guardian запускает aurora под uid 10001 ---
 run_container
 status=$(wait_status) || fail "guardian не отвечает"
-echo "$status" | grep -q '"state": "running"' || fail "ожидалось running: $status"
+echo "$status" | contains '"state": "running"' || fail "ожидалось running: $status"
 sleep 1
 [ "$(aurora_procs)" -ge 1 ] || fail "aurora не запущена под uid 10001"
 pass "aurora работает под uid 10001, состояние running"
@@ -98,13 +101,13 @@ pass "aurora работает под uid 10001, состояние running"
 # --- 2a. Административный канал ядра: авторизация и аудит у guardian ---
 for _ in $(seq 1 50); do core status >/dev/null 2>&1 && break; sleep 0.2; done
 reply=$(core status) || fail "ядро не выполнило status: $reply"
-echo "$reply" | grep -q '"system": "Running"' || fail "ожидалось Running: $reply"
+echo "$reply" | contains '"system": "Running"' || fail "ожидалось Running: $reply"
 if reply=$(core restart ghost); then fail "команда для несуществующего компонента выполнена: $reply"; fi
-echo "$reply" | grep -q 'resource.unknown' || fail "ожидался отказ resource.unknown: $reply"
+echo "$reply" | contains 'resource.unknown' || fail "ожидался отказ resource.unknown: $reply"
 records=$(docker exec "$NAME" sh -c 'wc -l < /var/lib/aurora-guardian/core-audit.jsonl')
 [ "$records" -ge 3 ] || fail "в журнале аудита ядра $records записей, ожидалось не меньше 3"
 docker exec "$NAME" aurora-guardian verify-audit /var/lib/aurora-guardian/core-audit.jsonl \
-  | grep -q "цепочка цела" || fail "журнал аудита ядра нарушен"
+  | contains "цепочка цела" || fail "журнал аудита ядра нарушен"
 pass "канал ядра: status выполнен, несуществующий компонент запрещён, решения записаны у guardian ($records)"
 
 # --- 3. Разделение привилегий: aurora не может воздействовать на guardian ---
@@ -126,8 +129,8 @@ before=$(aurora_procs)
 
 # --- 5. Аварийная остановка ---
 reply=$(admin stop --reason "сквозная проверка") || fail "остановка не выполнена: $reply"
-echo "$reply" | grep -q '"lock_persisted": true' || fail "блокировка не сохранена: $reply"
-echo "$reply" | grep -q '"performed": true' || fail "зачистка не выполнена: $reply"
+echo "$reply" | contains '"lock_persisted": true' || fail "блокировка не сохранена: $reply"
+echo "$reply" | contains '"performed": true' || fail "зачистка не выполнена: $reply"
 sleep 0.5
 [ "$(aurora_procs)" -eq 0 ] || fail "после остановки остались процессы uid 10001"
 [ "$(docker inspect -f '{{.State.Running}}' "$NAME")" = "true" ] || fail "guardian должен продолжать работу"
@@ -136,7 +139,7 @@ pass "аварийная остановка: все процессы uid 10001 �
 # --- 6. Перезапуск контейнера не возобновляет работу ---
 docker restart -t 20 "$NAME" >/dev/null
 status=$(wait_status) || fail "guardian не отвечает после перезапуска"
-echo "$status" | grep -q '"state": "locked"' || fail "после перезапуска ожидалось locked: $status"
+echo "$status" | contains '"state": "locked"' || fail "после перезапуска ожидалось locked: $status"
 sleep 1
 [ "$(aurora_procs)" -eq 0 ] || fail "aurora запустилась при активной блокировке"
 pass "после перезапуска контейнера блокировка действует, aurora не запущена"
@@ -149,7 +152,7 @@ pass "снятие блокировки владельцем запускает 
 
 # --- 8. Аварийный журнал цел ---
 docker exec "$NAME" aurora-guardian verify-audit /var/lib/aurora-guardian/emergency-audit.jsonl \
-  | grep -q "цепочка цела" || fail "аварийный журнал нарушен"
+  | contains "цепочка цела" || fail "аварийный журнал нарушен"
 pass "цепочка аварийного журнала цела"
 
 # --- 9. Штатная остановка контейнера ---

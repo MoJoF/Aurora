@@ -2,7 +2,13 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
-## 2026-12-09 — PHASE-07 (ветка `phase-07/memory`, PR ждёт слияния)
+## 2026-12-09 — исправление сквозных проверок (ветка `fix/e2e-sigpipe`)
+
+- **TESTING** — `storage-e2e.sh`, `guardian-e2e.sh`: поиск в выводе команд читает вход целиком (`contains`)
+  вместо `cmd | grep -q`, который при `pipefail` случайно проваливал проверку (SIGPIPE). Причина падений CI
+  в `main` после слияния PR #7 и PR #8.
+
+## 2026-12-09 — PHASE-07 (PR #8, слит)
 
 - **MEMORY** — спецификация `MEMORY_V1.md`; решения владельца — ADR-0019, технические — ADR-0020.
 - **DOCUMENTATION** — `MVP.md`: модель MVP — DeepSeek по API (решение владельца).
