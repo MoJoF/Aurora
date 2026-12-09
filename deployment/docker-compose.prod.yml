@@ -171,6 +171,27 @@ services:
       - no-new-privileges:true
     command: ["history", "--limit", "20"]
 
+  # Проверка преемственности (CONTINUITY_V1.md §6): только чтение, без ключа Авроры.
+  #   docker compose -f deployment/docker-compose.prod.yml --profile tools run --rm continuity-admin snapshot > snapshot.json
+  #   ... run --rm -T continuity-admin compare - < snapshot.json
+  continuity-admin:
+    profiles: [tools]
+    image: aurora:prod
+    depends_on:
+      postgres:
+        condition: service_healthy
+    user: "10001"
+    entrypoint: ["/usr/local/bin/aurora", "continuity"]
+    environment:
+      AURORA_ENV: production
+      AURORA_CONFIG_DIR: /etc/aurora/configs
+      AURORA_DB_PASSWORD_FILE: /run/secrets/db_app_password
+    secrets: [db_app_password]
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    command: ["snapshot"]
+
 secrets:
   db_admin_password:
     file: ./secrets/db_admin_password

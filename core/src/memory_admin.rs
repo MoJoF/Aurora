@@ -207,7 +207,7 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
 fn memory_failure(error: MemoryError) -> CliError {
     match error {
         MemoryError::Storage(e) | MemoryError::Identity(IdentityError::Storage(e)) => match e {
-            StorageError::Conflict(_) => CliError::Refused(format!(
+            StorageError::Conflict(_) | StorageError::Concurrency(_) => CliError::Refused(format!(
                 "{e}: память изменена одновременно, повторите команду"
             )),
             other => storage_failure(&other),

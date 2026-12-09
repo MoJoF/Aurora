@@ -455,3 +455,44 @@ async fn full_verification_time_is_measured() {
     app.close().await;
     db.drop_database().await;
 }
+
+/// Проверка при запуске идёт одновременно с записью (`CONTINUITY_V1.md` §5): чтение истории, вершины и таблиц
+/// должно видеть одно согласованное состояние, иначе одновременная запись выглядит как нарушение целостности.
+#[tokio::test]
+async fn verification_during_concurrent_writes_sees_a_consistent_state() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let app = db.connect_as(Role::App).await;
+    let key = IdentitySigningKey::generate().unwrap();
+    aurora_identity::create(&app, &key, None).await.unwrap();
+
+    let writer = {
+        let app = app.clone();
+        tokio::spawn(async move {
+            for i in 0..60 {
+                let memory = new(&format!(
+                    r#"{{"kind":"fact","summary":"Наблюдение номер {i}","basis":"confirmed"}}"#
+                ));
+                aurora_memory::remember(&app, &key, Initiator::OwnerConsole, memory, None)
+                    .await
+                    .unwrap();
+            }
+        })
+    };
+    let mut checks = 0;
+    while !writer.is_finished() {
+        if let Err(e) = aurora_memory::load(&app).await {
+            panic!(
+                "ложное нарушение целостности при одновременной записи (проверка {checks}): {e}"
+            );
+        }
+        checks += 1;
+    }
+    writer.await.unwrap();
+    assert!(checks > 0);
+    let loaded = aurora_memory::load(&app).await.unwrap();
+    assert_eq!(loaded.memory.history.len(), 60);
+    app.close().await;
+    db.drop_database().await;
+}

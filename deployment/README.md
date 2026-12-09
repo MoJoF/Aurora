@@ -12,11 +12,12 @@
 | `identity-admin` | команды владельца для идентичности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `personality-admin` | команды владельца для личности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `memory-admin` | команды владельца для памяти (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
+| `continuity-admin` | снимок и сравнение преемственности (профиль `tools`) | 10001 | роль ядра `aurora_app`, без ключа |
 
 Решения: ADR-0011 (контур управления), ADR-0013 и ADR-0014 (хранилище), ADR-0015 и ADR-0016 (идентичность),
-ADR-0017 и ADR-0018 (личность), ADR-0019 и ADR-0020 (память). Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`,
+ADR-0017 и ADR-0018 (личность), ADR-0019 и ADR-0020 (память), ADR-0021 (преемственность). Протоколы: `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`,
 `docs/08-infrastructure/STORAGE_V1.md`, `docs/03-identity-memory/IDENTITY_V1.md`, `docs/03-identity-memory/PERSONALITY_V1.md`,
-`docs/03-identity-memory/MEMORY_V1.md`.
+`docs/03-identity-memory/MEMORY_V1.md`, `docs/03-identity-memory/CONTINUITY_V1.md`.
 
 ## Первый запуск
 
@@ -91,6 +92,8 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 | Противоречия в памяти | `$C --profile tools run --rm memory-admin conflicts` |
 | Стирание содержания воспоминания (только владелец, необратимо) | `$C --profile tools run --rm memory-admin erase <id> --reason "<основание>"` |
 | Проверка памяти | `$C --profile tools run --rm memory-admin verify` |
+| Снимок преемственности (перед обновлением, миграцией, восстановлением, переносом) | `$C --profile tools run --rm continuity-admin snapshot > snapshot.json` — хранить вне сервера |
+| Сравнение с снимком (после) | `$C --profile tools run --rm -T continuity-admin compare - < snapshot.json` (код 0 — сохранена, 1 — нарушена, с причиной) |
 | Смена ключа Авроры | новый ключ — как в п. 4 первого запуска (в `$K`), затем `$C --profile tools run --rm -v "$K:/out" identity-admin rotate-key /out/identity_key --reason "<основание>"`, заменить `deployment/secrets/identity_key`, `$C up -d --force-recreate aurora` |
 
 - `migrate` перед изменением непустой базы создаёт и проверяет копию; без неё миграция не выполняется.
@@ -104,12 +107,29 @@ C="docker compose -f deployment/docker-compose.prod.yml"
   после копии, возвращается.
 - `erase` стирает содержание воспоминания только в рабочей базе: в созданных ранее резервных копиях оно
   остаётся до их удаления по сроку хранения (`MEMORY_V1.md` §12).
-- Коды выхода `aurora-backup`, `aurora identity`, `aurora personality` и `aurora memory`: 0 — успех, 1 — отказ или проверка не пройдена,
+- Коды выхода `aurora-backup`, `aurora identity`, `aurora personality`, `aurora memory` и `aurora continuity`: 0 — успех, 1 — отказ или проверка не пройдена,
   2 — неверная команда, 78 — параметры или секреты, 70 — прочее.
 - Если ядро не запускается с кодом 70 и сообщением о целостности идентичности или о ключе, —
   `identity-admin verify` назовёт нарушение. Автоматического исправления нет: восстановление из проверенной
   копии или правильный ключ. Для личности и памяти — то же с
   `personality-admin verify` и `memory-admin verify`.
+
+## Восстановление на новом сервере (`CONTINUITY_V1.md` §7)
+
+Нужны: копия Авроры из тома `backups` (каталог `catalog.jsonl` и файлы `copies/`), сохранённая вне прежнего
+сервера, копия ключа Авроры и, желательно, последний снимок преемственности. Пока копии хранятся только на
+сервере (TASK-0049), переносить их владелец должен сам.
+
+1. На новом сервере — шаги 1–3 первого запуска; ключ Авроры — **прежний** (из копии владельца), не новый.
+2. Вернуть каталог и копии в том `backups` (владелец — uid 999, как у службы `backup`).
+3. `$C up -d postgres`, `$C --profile tools run --rm db-admin migrate`, `$C --profile tools run --rm db-admin provision-roles`.
+4. `$C --profile tools run --rm db-admin list` — выбрать проверенную копию; `$C --profile tools run --rm db-admin restore <id>`.
+5. `$C up -d`; затем `$C --profile tools run --rm -T continuity-admin compare - < snapshot.json`.
+   `identical` или `continued` — преемственность подтверждена; `broken` с утратой событий — данные, записанные
+   после копии, потеряны (ожидаемо, если снимок новее копии).
+
+`aurora identity init` на новом сервере **не выполнять**: это создаст другую Аврору, и копия прежней не
+восстановится поверх неё.
 
 ## Управление и аварийная остановка
 

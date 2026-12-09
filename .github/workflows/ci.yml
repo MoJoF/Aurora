@@ -79,3 +79,7 @@ jobs:
       # отказ при подключённом ядре, испорченная копия, плановое резервирование.
       - name: Storage and backup end-to-end
         run: bash scripts/storage-e2e.sh aurora:ci aurora-backup:ci
+      # Преемственность: перезапуск, аварийное завершение, потеря сервера базы и восстановление копии на
+      # чистом сервере; снимок преемственности подтверждает сохранность и называет утрату (CONTINUITY_V1.md §7).
+      - name: Continuity end-to-end
+        run: bash scripts/continuity-e2e.sh aurora:ci aurora-backup:ci

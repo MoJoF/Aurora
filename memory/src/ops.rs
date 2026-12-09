@@ -77,7 +77,7 @@ async fn identity_in(tx: &mut Transaction) -> Result<VerifiedIdentity, MemoryErr
 /// [`MemoryError::Identity`] — идентичности нет или она не проходит проверку;
 /// [`MemoryError::Integrity`]; ошибки базы.
 pub async fn load(db: &Database) -> Result<Loaded, MemoryError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let identity = identity_in(&mut tx).await?;
     let snapshot = tx.memory().snapshot(identity.aurora_id).await?;
     let memory = verify(&identity, &snapshot)?;
@@ -130,7 +130,7 @@ async fn commit(
     change: Change,
     content: Option<Content>,
 ) -> Result<(i64, State), MemoryError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let identity = identity_in(&mut tx).await?;
     identity.check_key(key)?;
     let aurora_id = identity.aurora_id;
@@ -373,7 +373,7 @@ pub async fn lifecycle(
 /// # Errors
 /// [`MemoryError::Identity`]; [`MemoryError::Integrity`] — строка не соответствует модели; ошибки базы.
 pub async fn search(db: &Database, query: &SearchQuery) -> Result<Vec<Memory>, MemoryError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let identity = identity_in(&mut tx).await?;
     let rows = tx.memory().search(identity.aurora_id, query).await?;
     tx.rollback().await?;
@@ -387,7 +387,7 @@ pub async fn search(db: &Database, query: &SearchQuery) -> Result<Vec<Memory>, M
 /// # Errors
 /// [`MemoryError::Identity`]; [`MemoryError::Integrity`] — таблицы не соответствуют модели; ошибки базы.
 pub async fn current_state(db: &Database) -> Result<State, MemoryError> {
-    let mut tx = db.begin().await?;
+    let mut tx = db.begin_consistent().await?;
     let identity = identity_in(&mut tx).await?;
     let state = state_in(&mut tx, identity.aurora_id).await?;
     tx.rollback().await?;

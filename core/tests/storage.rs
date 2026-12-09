@@ -357,3 +357,86 @@ async fn memory_is_verified_at_startup_and_tampering_stops_the_core() {
     assert!(error.to_string().contains("целостность памяти"), "{error}");
     db.drop_database().await;
 }
+
+/// Снимок преемственности (`CONTINUITY_V1.md` §3–4): строится только из проверенного состояния, сравнение
+/// различает «то же», «продолжено» и утрату; подмена в обход истории не даёт построить снимок.
+#[tokio::test]
+async fn continuity_snapshot_is_taken_from_verified_state_and_compared() {
+    use aurora_core::continuity::{self, ContinuityError, Outcome, Verdict};
+
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let app = db.connect_as(Role::App).await;
+    let at = || "2026-12-09T00:00:00Z".to_owned();
+    // Без идентичности снимка нет.
+    assert!(matches!(
+        continuity::take(&app, at()).await.unwrap_err(),
+        ContinuityError::Identity(aurora_identity::IdentityError::NotCreated)
+    ));
+    app.close().await;
+
+    let (aurora_id, key) = create_identity_only(&db).await;
+    let app = db.connect_as(Role::App).await;
+    let before_personality = continuity::take(&app, at()).await.unwrap();
+    assert_eq!(before_personality.snapshot.aurora_id, aurora_id.to_string());
+    assert!(before_personality.snapshot.personality.is_none());
+    assert!(before_personality.snapshot.memory.is_none());
+
+    aurora_personality::create(&app, &key, InitialProfile::builtin().unwrap(), None)
+        .await
+        .unwrap();
+    let remember = |summary: &str| {
+        let new: aurora_memory::NewMemory = serde_json::from_str(&format!(
+            r#"{{"kind":"fact","summary":"{summary}","basis":"confirmed"}}"#
+        ))
+        .unwrap();
+        aurora_memory::remember(
+            &app,
+            &key,
+            aurora_memory::Initiator::OwnerConsole,
+            new,
+            None,
+        )
+    };
+    remember("Владелец любит джаз").await.unwrap();
+    let saved = continuity::take(&app, at()).await.unwrap();
+    let memory = saved.snapshot.memory.clone().unwrap();
+    assert_eq!((memory.events, memory.memories["active"]), (1, 1));
+    assert!(continuity::validate(&saved.snapshot).is_ok());
+
+    // То же состояние — «то же»; снимок до личности — «продолжено».
+    let now = continuity::take(&app, at()).await.unwrap();
+    assert_eq!(
+        continuity::compare(&saved.snapshot, &now).status,
+        Verdict::Identical
+    );
+    let result = continuity::compare(&before_personality.snapshot, &now);
+    assert_eq!(result.status, Verdict::Continued);
+    assert_eq!(result.personality.unwrap().result, Outcome::Continued);
+
+    // Новое воспоминание — «продолжено».
+    remember("Владелец любит звёзды").await.unwrap();
+    let now = continuity::take(&app, at()).await.unwrap();
+    let result = continuity::compare(&saved.snapshot, &now);
+    assert_eq!(result.status, Verdict::Continued);
+    assert_eq!(result.memory.unwrap().current_events, 2);
+    // Обратное сравнение (снимок новее базы) — утрата.
+    let result = continuity::compare(&now.snapshot, &saved);
+    assert_eq!(result.status, Verdict::Broken);
+    assert_eq!(result.memory.unwrap().result, Outcome::Lost);
+
+    // Подмена воспоминания администратором базы: снимок не строится.
+    sqlx::query(
+        "UPDATE memory.records SET summary = 'Владелец любит рэп' WHERE summary LIKE '%джаз%'",
+    )
+    .execute(&admin_pool(&db).await)
+    .await
+    .unwrap();
+    assert!(matches!(
+        continuity::take(&app, at()).await.unwrap_err(),
+        ContinuityError::Memory(_)
+    ));
+    app.close().await;
+    db.drop_database().await;
+}
