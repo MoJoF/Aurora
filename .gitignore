@@ -1,0 +1,25 @@
+# Сборка Rust
+/target/
+
+# Секреты и локальные переменные окружения — никогда не коммитить
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
+
+# Локальные данные и журналы
+/data/
+/logs/
+*.log
+
+# Редакторы и ОС
+.vscode/
+.idea/
+*.swp
+Thumbs.db
+.DS_Store
+
+# Локальные настройки Claude Code
+.claude/settings.local.json

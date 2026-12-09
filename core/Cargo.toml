@@ -1,0 +1,18 @@
+[package]
+name = "aurora-core"
+description = "Центральное ядро Авроры (Aurora Core)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "aurora"
+path = "src/main.rs"
+
+[lints]
+workspace = true

@@ -1,0 +1,28 @@
+# Локальная среда разработки Авроры. НЕ для production.
+# Запуск из корня репозитория:
+#   docker compose --env-file .env -f deployment/docker-compose.dev.yml up -d
+name: aurora-dev
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: "no"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-aurora_dev}
+      POSTGRES_USER: ${POSTGRES_USER:-aurora}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD должен быть задан в .env}
+    ports:
+      # Только локальный интерфейс: база не должна быть доступна из сети.
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - aurora_pg_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    # Ограничения под слабый VPS / ноутбук разработчика.
+    mem_limit: 256m
+
+volumes:
+  aurora_pg_data:
