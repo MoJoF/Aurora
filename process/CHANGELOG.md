@@ -2,7 +2,12 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
-## 2026-12-09 — PHASE-06 (ветка `phase-06/personality`, ждёт слияния)
+## 2026-12-09 — PHASE-07 (ветка `phase-07/memory`, в работе)
+
+- **MEMORY** — спецификация `MEMORY_V1.md`; решения владельца — ADR-0019, технические — ADR-0020.
+- **DOCUMENTATION** — `MVP.md`: модель MVP — DeepSeek по API (решение владельца).
+
+## 2026-12-09 — PHASE-06 (PR #7, слит)
 
 - **DOCUMENTATION** — владелец добавил `docs/CHAT_GPT_DIALOG.md` (исходный диалог об идее проекта).
 - **PERSONALITY** — спецификация `PERSONALITY_V1.md`: начальный профиль по выбору владельца, история изменений,
