@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aurora_secret::{Secret, SecretError};
+use aurora_storage::memory::Stored as MemoryStored;
 use aurora_storage::personality::Stored;
 use aurora_storage::roles::{self, Role};
 use aurora_storage::{Database, StorageError, schema};
@@ -17,8 +18,8 @@ use tracing::{error, info, warn};
 use uuid::Uuid;
 
 use crate::catalog::{
-    self, BackupKind, COPIES_DIR, Catalog, CatalogLock, Event, IdentityMark, PersonalityMark,
-    Verification,
+    self, BackupKind, COPIES_DIR, Catalog, CatalogLock, Event, IdentityMark, MemoryMark,
+    PersonalityMark, Verification,
 };
 use crate::pg::{self, Endpoint, IsolatedInstance, PgError, Tools};
 use crate::settings::{self, Settings};
@@ -254,6 +255,7 @@ impl Backup {
         let schema_version = pg::schema_version(&mut tx).await?;
         let identity = identity_mark(&mut tx).await?;
         let personality = personality_mark(&mut tx, identity.as_ref()).await?;
+        let memory = memory_mark(&mut tx, identity.as_ref()).await?;
         let dumped = self.tools.dump(&endpoint, &snapshot, &partial).await;
         tx.commit().await?;
         conn.close().await?;
@@ -277,6 +279,7 @@ impl Backup {
             row_counts,
             identity: identity.clone(),
             personality: personality.clone(),
+            memory: memory.clone(),
             at_unix: now_unix(),
         })?;
         info!(
@@ -286,6 +289,7 @@ impl Backup {
             schema_version,
             aurora_id = ?identity.as_ref().map(|m| m.aurora_id),
             profile_version = ?personality.as_ref().map(|m| m.head_seq),
+            memory_events = ?memory.as_ref().map(|m| m.head_seq),
             "копия создана"
         );
         Ok(id)
@@ -457,9 +461,11 @@ impl Backup {
         let mut working = PgConnection::connect_with(&endpoint.options()).await?;
         let current = identity_mark(&mut working).await?;
         let current_personality = personality_mark(&mut working, current.as_ref()).await?;
+        let current_memory = memory_mark(&mut working, current.as_ref()).await?;
         working.close().await?;
         check_restore_identity(current.as_ref(), copy.identity.as_ref())?;
         warn_personality_rollback(current_personality.as_ref(), copy.personality.as_ref());
+        warn_memory_rollback(current_memory.as_ref(), copy.memory.as_ref());
 
         let maintenance = endpoint.with_database("postgres");
         let mut admin = PgConnection::connect_with(&maintenance.options()).await?;
@@ -760,7 +766,81 @@ async fn compare_restored(
         Ok(identity) => identity,
         Err(reason) => return Ok(Err(reason)),
     };
-    check_restored_personality(conn, identity.as_ref(), copy.personality.as_ref()).await
+    if let Err(reason) =
+        check_restored_personality(conn, identity.as_ref(), copy.personality.as_ref()).await?
+    {
+        return Ok(Err(reason));
+    }
+    check_restored_memory(conn, identity.as_ref(), copy.memory.as_ref()).await
+}
+
+/// Отметка памяти в базе: последнее событие истории. `None` — память пуста (или нет идентичности).
+async fn memory_mark(
+    conn: &mut PgConnection,
+    identity: Option<&IdentityMark>,
+) -> Result<Option<MemoryMark>, OpError> {
+    let Some(identity) = identity else {
+        return Ok(None);
+    };
+    Ok(
+        match aurora_storage::memory::read_all(conn, identity.aurora_id).await? {
+            MemoryStored::Present(snapshot) => snapshot.head.map(|head| MemoryMark {
+                head_seq: head.head_seq,
+                head_hash: aurora_identity::event::hex(&head.head_hash),
+            }),
+            MemoryStored::NoSchema => None,
+        },
+    )
+}
+
+/// Проверка памяти в восстановленной копии (`MEMORY_V1.md` §12): полная проверка истории и таблиц (ключами
+/// проверенной идентичности копии) и совпадение с отметкой каталога.
+async fn check_restored_memory(
+    conn: &mut PgConnection,
+    identity: Option<&aurora_identity::VerifiedIdentity>,
+    expected: Option<&MemoryMark>,
+) -> Result<Result<(), String>, OpError> {
+    let Some(identity) = identity else {
+        return Ok(match expected {
+            None => Ok(()),
+            Some(_) => Err("в копии нет идентичности, а память отмечена в каталоге".into()),
+        });
+    };
+    let snapshot = match aurora_storage::memory::read_all(conn, identity.aurora_id).await? {
+        MemoryStored::Present(snapshot) => snapshot,
+        MemoryStored::NoSchema => aurora_storage::memory::Snapshot::default(),
+    };
+    let memory = match aurora_memory::verify(identity, &snapshot) {
+        Ok(memory) => memory,
+        Err(e) => return Ok(Err(format!("память в копии не прошла проверку: {e}"))),
+    };
+    let actual = memory.head.map(|head| MemoryMark {
+        head_seq: head.seq,
+        head_hash: aurora_identity::event::hex(&head.hash),
+    });
+    Ok(if actual.as_ref() == expected {
+        Ok(())
+    } else {
+        Err(format!(
+            "память в копии не совпадает с каталогом: {actual:?} вместо {expected:?}"
+        ))
+    })
+}
+
+/// Восстановление копии с более короткой историей памяти возвращает память к прежнему состоянию
+/// (`MEMORY_V1.md` §12); стёртое после копии содержание вернётся. Это отражается в журнале.
+fn warn_memory_rollback(current: Option<&MemoryMark>, copy: Option<&MemoryMark>) {
+    let copy_events = copy.map_or(0, |m| m.head_seq);
+    if let Some(current) = current
+        && copy_events < current.head_seq
+    {
+        warn!(
+            copy_memory_events = copy_events,
+            current_memory_events = current.head_seq,
+            "память вернётся к более раннему состоянию: записанное после копии будет утрачено, стёртое \
+             после копии — возвращено; прежняя база сохраняется"
+        );
+    }
 }
 
 /// Отметка личности в базе: последнее событие истории. `None` — личности нет (или нет идентичности).

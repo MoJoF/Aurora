@@ -53,6 +53,7 @@ version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
  "aurora-identity",
+ "aurora-memory",
  "aurora-personality",
  "aurora-secret",
  "aurora-storage",
@@ -74,6 +75,7 @@ version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
  "aurora-identity",
+ "aurora-memory",
  "aurora-owner-auth",
  "aurora-personality",
  "aurora-secret",
@@ -115,6 +117,22 @@ dependencies = [
  "aurora-storage",
  "base64 0.23.1",
  "ed25519-dalek",
+ "getrandom",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "aurora-memory"
+version = "0.0.1"
+dependencies = [
+ "aurora-identity",
+ "aurora-storage",
  "getrandom",
  "serde",
  "serde_json",

@@ -56,6 +56,7 @@ cargo run --bin aurora -- identity keygen $env:USERPROFILE\aurora-dev\identity_k
 $env:AURORA_IDENTITY_KEY_FILE = "$env:USERPROFILE\aurora-dev\identity_key"
 cargo run --bin aurora -- identity init     # один раз
 cargo run --bin aurora -- personality init  # один раз: профиль, утверждённый владельцем; затем запуск ядра
+cargo run --bin aurora -- memory recall "звёзды"  # память: поиск, запись владельцем, проверка (MEMORY_V1.md §10)
 ```
 
 Рабочий запуск на сервере, секреты, резервирование и команды владельца — `deployment/README.md`.
@@ -64,6 +65,6 @@ cargo run --bin aurora -- personality init  # один раз: профиль, �
 
 Реализованы каркас (PHASE-01), центральное ядро (PHASE-02), безопасность и контроль владельца (PHASE-03),
 слой хранения и резервирование (PHASE-04), идентичность Авроры (PHASE-05), личность и
-характер (PHASE-06, ждёт слияния). Общения, памяти и интеллекта ещё нет — см. `process/PROJECT_STATUS.md`.
+характер (PHASE-06), память первой версии (PHASE-07, ждёт слияния). Общения и интеллекта ещё нет — см. `process/PROJECT_STATUS.md`.
 
 Коды выхода `aurora`: `0` — штатное завершение, `78` — ошибка конфигурации, `70` — прочие ошибки.

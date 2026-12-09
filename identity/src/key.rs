@@ -20,12 +20,15 @@ const SECRET_FILE_TAG: &str = "aurora-identity-secret-key-v1";
 pub enum SignaturePurpose {
     /// События истории личности (`PERSONALITY_V1.md` §4).
     PersonalityEvent,
+    /// События истории памяти (`MEMORY_V1.md` §4).
+    MemoryEvent,
 }
 
 impl SignaturePurpose {
     fn domain(self) -> &'static [u8] {
         match self {
             Self::PersonalityEvent => b"aurora-personality-event-v1\n",
+            Self::MemoryEvent => b"aurora-memory-event-v1\n",
         }
     }
 
@@ -234,6 +237,10 @@ mod tests {
         assert!(!public.verify(&identity_message, &signature));
         let identity_signature = key.sign(&identity_message);
         assert!(!public.verify_for(purpose, b"{}", &identity_signature));
+        // Подпись личности не подходит к памяти и наоборот.
+        let memory = SignaturePurpose::MemoryEvent;
+        assert!(!public.verify_for(memory, b"{}", &signature));
+        assert!(public.verify_for(memory, b"{}", &key.sign_for(memory, b"{}")));
     }
 
     #[test]

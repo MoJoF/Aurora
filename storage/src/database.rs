@@ -7,6 +7,7 @@ use sqlx::{PgConnection, Postgres};
 
 use crate::error::StorageError;
 use crate::identity::Identities;
+use crate::memory::Memories;
 use crate::personality::Personalities;
 use crate::system::Instances;
 
@@ -174,6 +175,11 @@ impl Transaction {
     /// Репозиторий личности в рамках этой транзакции.
     pub fn personality(&mut self) -> Personalities<'_> {
         Personalities::new(self.connection())
+    }
+
+    /// Репозиторий памяти в рамках этой транзакции.
+    pub fn memory(&mut self) -> Memories<'_> {
+        Memories::new(self.connection())
     }
 
     pub(crate) fn connection(&mut self) -> &mut PgConnection {

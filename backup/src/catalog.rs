@@ -51,6 +51,9 @@ pub struct PersonalityMark {
     pub head_hash: String,
 }
 
+/// Память в копии (`MEMORY_V1.md` §12): последнее событие истории памяти; форма та же, что у личности.
+pub type MemoryMark = PersonalityMark;
+
 /// Запись каталога.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", deny_unknown_fields)]
@@ -71,6 +74,9 @@ pub enum Event {
         /// Нет у копий без личности (база до PHASE-06 или личность не создана).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         personality: Option<PersonalityMark>,
+        /// Нет у копий без памяти (база до PHASE-07 или память пуста).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        memory: Option<MemoryMark>,
         at_unix: u64,
     },
     #[serde(rename = "backup.verified")]
@@ -137,6 +143,7 @@ pub struct Copy {
     pub row_counts: BTreeMap<String, i64>,
     pub identity: Option<IdentityMark>,
     pub personality: Option<PersonalityMark>,
+    pub memory: Option<MemoryMark>,
     pub created_unix: u64,
     pub verification: Verification,
     pub deleted: bool,
@@ -167,6 +174,7 @@ pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
                 row_counts,
                 identity,
                 personality,
+                memory,
                 at_unix,
                 ..
             } => {
@@ -182,6 +190,7 @@ pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
                         row_counts: row_counts.clone(),
                         identity: identity.clone(),
                         personality: personality.clone(),
+                        memory: memory.clone(),
                         created_unix: *at_unix,
                         verification: Verification::Unverified,
                         deleted: false,
@@ -363,6 +372,7 @@ mod tests {
             row_counts: BTreeMap::new(),
             identity: None,
             personality: None,
+            memory: None,
             at_unix: at,
         }
     }
@@ -436,6 +446,7 @@ mod tests {
         let plain = serde_json::to_string(&created("c", BackupKind::Manual, 1)).unwrap();
         assert!(!plain.contains("identity"));
         assert!(!plain.contains("personality"));
+        assert!(!plain.contains("memory"));
     }
 
     #[test]
@@ -460,6 +471,31 @@ mod tests {
         let text = serde_json::to_string(&event).unwrap();
         let parsed: Event = serde_json::from_str(&text).unwrap();
         assert_eq!(fold(&[parsed])["b"].personality, Some(mark));
+    }
+
+    #[test]
+    fn records_before_memory_still_parse_and_mark_round_trips() {
+        // Запись PHASE-06: идентичность и личность есть, памяти нет.
+        let old = "{\"event\":\"backup.created\",\"backup_id\":\"a\",\"kind\":\"manual\",\
+                   \"file\":\"a.dump\",\"size_bytes\":1,\"sha256\":\"00\",\"schema_version\":3,\
+                   \"program_version\":\"0.0.1\",\"row_counts\":{},\"personality\":{\"head_seq\":1,\
+                   \"head_hash\":\"ab\"},\"at_unix\":1}";
+        let event: Event = serde_json::from_str(old).unwrap();
+        let copy = &fold(&[event])["a"];
+        assert!(copy.personality.is_some());
+        assert_eq!(copy.memory, None);
+
+        let mark = MemoryMark {
+            head_seq: 7,
+            head_hash: "ef".repeat(32),
+        };
+        let mut event = created("b", BackupKind::Manual, 1);
+        if let Event::BackupCreated { memory, .. } = &mut event {
+            *memory = Some(mark.clone());
+        }
+        let text = serde_json::to_string(&event).unwrap();
+        let parsed: Event = serde_json::from_str(&text).unwrap();
+        assert_eq!(fold(&[parsed])["b"].memory, Some(mark));
     }
 
     #[test]

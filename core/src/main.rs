@@ -6,8 +6,8 @@
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
 //!
-//! `aurora identity …` и `aurora personality …` — команды владельца для идентичности (`identity_admin`) и
-//! личности (`personality_admin`), а не запуск ядра.
+//! `aurora identity …`, `aurora personality …` и `aurora memory …` — команды владельца для идентичности
+//! (`identity_admin`), личности (`personality_admin`) и памяти (`memory_admin`), а не запуск ядра.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -18,6 +18,8 @@ use aurora_core::config::{
 };
 use aurora_core::identity::{self, IdentityComponent};
 use aurora_core::identity_admin;
+use aurora_core::memory::{self, MemoryComponent};
+use aurora_core::memory_admin;
 use aurora_core::personality::{self, PersonalityComponent};
 use aurora_core::personality_admin;
 use aurora_core::secret;
@@ -35,6 +37,7 @@ fn main() -> ExitCode {
     match args.first().map(String::as_str) {
         Some("identity") => return identity_command(&args[1..]),
         Some("personality") => return personality_command(&args[1..]),
+        Some("memory") => return memory_command(&args[1..]),
         _ => {}
     }
     match run() {
@@ -107,6 +110,13 @@ fn personality_command(args: &[String]) -> ExitCode {
     print_result("aurora personality", result)
 }
 
+/// Команды владельца `aurora memory …` (`MEMORY_V1.md` §10).
+fn memory_command(args: &[String]) -> ExitCode {
+    let result = memory_admin::parse(args)
+        .and_then(|command| block_on(|env| Box::pin(memory_admin::execute(command, env))));
+    print_result("aurora memory", result)
+}
+
 type CliResult = Result<serde_json::Value, identity_admin::CliError>;
 
 /// Выполняет команду владельца в однопоточной среде с переменными окружения процесса.
@@ -145,7 +155,7 @@ fn component_id(id: &'static str) -> aurora_core::ComponentId {
         .unwrap_or_else(|_| unreachable!("идентификатор-константа корректен"))
 }
 
-/// Добавляет компоненты хранения, идентичности и личности, если база включена. Пароль и ключ Авроры — только из
+/// Добавляет компоненты хранения, идентичности, личности и памяти, если база включена. Пароль и ключ Авроры — только из
 /// секретов (`STORAGE_V1.md` §9, `IDENTITY_V1.md` §4).
 fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreError> {
     let node = std::env::var(admin::ENV_NODE).unwrap_or_else(|_| storage::DEFAULT_NODE.to_owned());
@@ -183,9 +193,15 @@ fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreE
             operation: "create",
             source,
         })?;
+    let memory = MemoryComponent::new(storage.handle()).map_err(|source| CoreError::Component {
+        component: component_id(memory::COMPONENT_ID),
+        operation: "create",
+        source,
+    })?;
     launcher.add(Box::new(storage))?;
     launcher.add(Box::new(identity))?;
-    launcher.add(Box::new(personality))
+    launcher.add(Box::new(personality))?;
+    launcher.add(Box::new(memory))
 }
 
 /// Открывает административный канал подписанных команд владельца.

@@ -110,7 +110,7 @@ fn personality_failure(error: PersonalityError) -> CliError {
 }
 
 /// Читает входные данные команды: файл или stdin (`-`), не больше 64 КиБ.
-fn read_input(source: &Path, what: &str) -> Result<String, CliError> {
+pub(crate) fn read_input(source: &Path, what: &str) -> Result<String, CliError> {
     let mut text = String::new();
     let result = if source == Path::new("-") {
         std::io::stdin()

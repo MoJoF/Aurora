@@ -21,6 +21,8 @@ pub mod launcher;
 pub mod lifecycle;
 pub mod logging;
 pub mod manifest;
+pub mod memory;
+pub mod memory_admin;
 pub mod personality;
 pub mod personality_admin;
 pub use aurora_secret as secret;

@@ -6,6 +6,8 @@
 //! - [`identity`] — Data Access Layer области `identity` (байты истории; проверка — `aurora-identity`);
 //! - [`personality`] — Data Access Layer области `personality` (байты истории; проверка и правила —
 //!   `aurora-personality`);
+//! - [`memory`] — Data Access Layer области `memory` (история, воспоминания, связи, поиск; проверка и
+//!   правила — `aurora-memory`);
 //! - [`roles`] — роли базы и назначение паролей;
 //! - [`StorageError`] — классификация ошибок хранения.
 //!
@@ -15,6 +17,7 @@
 pub mod database;
 pub mod error;
 pub mod identity;
+pub mod memory;
 pub mod personality;
 pub mod roles;
 pub mod schema;
