@@ -8,7 +8,9 @@
 //!
 //! Зависимости проверяются до первого вызова компонента (`dependency.rs`).
 //!
-//! Ещё не реализовано: реестр модулей, Health Monitor,
+//! Launcher также хранит реестр: копию манифеста и состояние каждого компонента.
+//!
+//! Ещё не реализовано: Health Monitor,
 //! Error Handler с политиками повторов (PHASE-02); аварийная остановка — отдельный
 //! процесс `aurora-guardian` (ADR-0005, PHASE-03).
 
@@ -21,6 +23,7 @@ use crate::component::{BoxFuture, Component, ComponentId, ComponentState};
 use crate::dependency::{Node, start_order};
 use crate::error::{ComponentError, CoreError};
 use crate::lifecycle::SystemState;
+use crate::manifest::ComponentManifest;
 
 /// Операция над компонентом.
 #[derive(Debug, Clone, Copy)]
@@ -43,12 +46,15 @@ impl Operation {
 /// Компонент вместе с его состоянием, которым владеет ядро.
 struct Managed {
     component: Box<dyn Component>,
+    /// Копия манифеста на момент регистрации: компонент не может изменить
+    /// свои зависимости после добавления.
+    manifest: ComponentManifest,
     state: ComponentState,
 }
 
 impl Managed {
     fn id(&self) -> &ComponentId {
-        self.component.id()
+        self.manifest.id()
     }
 
     fn transition(&mut self, to: ComponentState) -> Result<(), CoreError> {
@@ -120,11 +126,19 @@ impl Launcher {
                 to: SystemState::Uninitialized,
             });
         }
-        if self.components.iter().any(|m| m.id() == component.id()) {
-            return Err(CoreError::DuplicateComponent(component.id().clone()));
+        let manifest = component.manifest().clone();
+        if self.components.iter().any(|m| m.id() == manifest.id()) {
+            return Err(CoreError::DuplicateComponent(manifest.id().clone()));
         }
+        info!(
+            component = %manifest.id(),
+            version = %manifest.version(),
+            dependencies = ?manifest.dependencies().iter().map(ComponentId::as_str).collect::<Vec<_>>(),
+            "компонент зарегистрирован"
+        );
         self.components.push(Managed {
             component,
+            manifest,
             state: ComponentState::Registered,
         });
         Ok(())
@@ -133,6 +147,14 @@ impl Launcher {
     /// Текущее состояние системы.
     pub fn state(&self) -> SystemState {
         self.state
+    }
+
+    /// Манифест зарегистрированного компонента.
+    pub fn manifest(&self, id: &ComponentId) -> Option<&ComponentManifest> {
+        self.components
+            .iter()
+            .find(|m| m.id() == id)
+            .map(|m| &m.manifest)
     }
 
     /// Состояние компонента по идентификатору.
@@ -214,7 +236,7 @@ impl Launcher {
             let nodes: Vec<Node<'_>> = self
                 .components
                 .iter()
-                .map(|m| (m.id(), m.component.dependencies()))
+                .map(|m| (m.id(), m.manifest.dependencies()))
                 .collect();
             start_order(&nodes)?
         };
@@ -302,25 +324,30 @@ mod tests {
 
     use super::*;
     use crate::error::ErrorCategory;
+    use crate::manifest::Version;
 
     type Journal = Arc<Mutex<Vec<String>>>;
 
     struct TestComponent {
-        id: ComponentId,
+        manifest: ComponentManifest,
         journal: Journal,
         fail_on: Option<&'static str>,
         stop_delay: Option<Duration>,
-        deps: Vec<ComponentId>,
     }
 
     impl TestComponent {
         fn boxed(id: &str, journal: &Journal) -> Box<Self> {
+            let manifest = ComponentManifest::new(
+                ComponentId::new(id).unwrap(),
+                Version::new(0, 1, 0),
+                "тестовый компонент",
+            )
+            .unwrap();
             Box::new(Self {
-                id: ComponentId::new(id).unwrap(),
+                manifest,
                 journal: Arc::clone(journal),
                 fail_on: None,
                 stop_delay: None,
-                deps: Vec::new(),
             })
         }
 
@@ -330,7 +357,10 @@ mod tests {
         }
 
         fn depending_on(mut self: Box<Self>, deps: &[&str]) -> Box<Self> {
-            self.deps = deps.iter().map(|d| ComponentId::new(*d).unwrap()).collect();
+            self.manifest = self
+                .manifest
+                .clone()
+                .with_dependencies(deps.iter().map(|d| ComponentId::new(*d).unwrap()));
             self
         }
 
@@ -343,7 +373,7 @@ mod tests {
             self.journal
                 .lock()
                 .unwrap()
-                .push(format!("{op} {}", self.id));
+                .push(format!("{op} {}", self.manifest.id()));
             if self.fail_on == Some(op) {
                 return Err(ComponentError::new(
                     ErrorCategory::Internal,
@@ -355,12 +385,8 @@ mod tests {
     }
 
     impl Component for TestComponent {
-        fn id(&self) -> &ComponentId {
-            &self.id
-        }
-
-        fn dependencies(&self) -> &[ComponentId] {
-            &self.deps
+        fn manifest(&self) -> &ComponentManifest {
+            &self.manifest
         }
 
         fn initialize(&mut self) -> BoxFuture<'_, Result<(), ComponentError>> {
@@ -667,5 +693,19 @@ mod tests {
         let log = entries(&journal);
         assert!(!log.contains(&"start api".to_string()), "{log:?}");
         assert_eq!(launcher.state(), SystemState::Failed);
+    }
+
+    #[tokio::test]
+    async fn registry_keeps_manifest_copy() {
+        let journal = Journal::default();
+        let mut launcher = Launcher::new(TIMEOUT);
+        launcher
+            .add(TestComponent::boxed("memory", &journal).depending_on(&["storage"]))
+            .unwrap();
+
+        let manifest = launcher.manifest(&id("memory")).unwrap();
+        assert_eq!(manifest.version(), Version::new(0, 1, 0));
+        assert_eq!(manifest.dependencies(), [id("storage")]);
+        assert!(launcher.manifest(&id("unknown")).is_none());
     }
 }
