@@ -38,6 +38,7 @@ version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
  "aurora-owner-auth",
+ "aurora-secret",
  "serde",
  "serde_json",
  "tempfile",
@@ -47,7 +48,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
- "zeroize",
 ]
 
 [[package]]
@@ -79,6 +79,15 @@ dependencies = [
  "serde_json",
  "thiserror",
  "uuid",
+]
+
+[[package]]
+name = "aurora-secret"
+version = "0.0.1"
+dependencies = [
+ "tempfile",
+ "thiserror",
+ "zeroize",
 ]
 
 [[package]]

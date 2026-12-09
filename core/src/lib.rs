@@ -19,7 +19,7 @@ pub mod launcher;
 pub mod lifecycle;
 pub mod logging;
 pub mod manifest;
-pub mod secret;
+pub use aurora_secret as secret;
 pub mod security;
 pub mod state;
 
