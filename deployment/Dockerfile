@@ -1,8 +1,13 @@
-# Образ процесса `aurora` (Aurora Core).
+# Образ Авроры: аварийный контроллер `aurora-guardian` и основной процесс `aurora`
+# (ADR-0005, ADR-0011, docs/07-security/EMERGENCY_STOP_PROTOCOL.md §3).
+#
 # Сборка из корня репозитория:
-#   docker build -f deployment/Dockerfile -t aurora-core:dev .
-# Запуск (окружение задаётся явно, значения по умолчанию нет):
-#   docker run --rm -e AURORA_ENV=production aurora-core:dev
+#   docker build -f deployment/Dockerfile -t aurora:dev .
+# Запуск — deployment/docker-compose.prod.yml (ограничения привилегий, порт только на 127.0.0.1).
+#
+# Процессы в контейнере:
+#   tini (PID 1) → aurora-guardian (root, только CAP_KILL/SETUID/SETGID) → aurora (uid 10001).
+# Конфигурация guardian с открытыми ключами владельца монтируется в /etc/aurora-guardian/guardian.toml.
 
 # ---- Сборка ----
 FROM rust:1-slim-trixie AS build
@@ -11,30 +16,49 @@ WORKDIR /src
 # Сначала только манифесты: зависимости кэшируются отдельным слоем.
 COPY Cargo.toml Cargo.lock ./
 COPY core/Cargo.toml core/Cargo.toml
-RUN mkdir -p core/src \
- && echo 'fn main() {}' > core/src/main.rs \
- && touch core/src/lib.rs \
- && cargo build --release --locked -p aurora-core \
- && rm -rf core/src
+COPY owner-auth/Cargo.toml owner-auth/Cargo.toml
+COPY audit-chain/Cargo.toml audit-chain/Cargo.toml
+COPY guardian/Cargo.toml guardian/Cargo.toml
+COPY admin/Cargo.toml admin/Cargo.toml
+RUN for crate in core owner-auth audit-chain guardian admin; do \
+      mkdir -p $crate/src && echo 'fn main() {}' > $crate/src/main.rs && touch $crate/src/lib.rs; \
+    done \
+ && cargo build --release --locked -p aurora-core -p aurora-guardian \
+ && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src
 
 COPY core/src core/src
-# Обновляем время изменения, чтобы cargo пересобрал крейт после заглушки.
-RUN touch core/src/main.rs core/src/lib.rs \
- && cargo build --release --locked -p aurora-core
+COPY owner-auth/src owner-auth/src
+COPY audit-chain/src audit-chain/src
+COPY guardian/src guardian/src
+COPY admin/src admin/src
+# Обновляем время изменения, чтобы cargo пересобрал крейты после заглушек.
+RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src -name '*.rs' -exec touch {} + \
+ && cargo build --release --locked -p aurora-core -p aurora-guardian
 
 # ---- Выполнение ----
 FROM debian:trixie-slim AS runtime
 
-# Непривилегированный пользователь: процесс не работает от root.
+# tini — минимальный init: собирает завершившиеся процессы-сироты и передаёт сигналы guardian.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends tini \
+ && rm -rf /var/lib/apt/lists/*
+
+# Непривилегированный пользователь основного процесса.
 RUN groupadd --system --gid 10001 aurora \
  && useradd --system --uid 10001 --gid aurora --no-create-home --shell /usr/sbin/nologin aurora
 
 COPY --from=build /src/target/release/aurora /usr/local/bin/aurora
+COPY --from=build /src/target/release/aurora-guardian /usr/local/bin/aurora-guardian
 COPY configs/ /etc/aurora/configs/
 
-ENV AURORA_CONFIG_DIR=/etc/aurora/configs
-USER aurora:aurora
+# Каталог состояния guardian: только root (аварийное состояние, кэш повторов, аварийный журнал).
+# Каталог сокета аудита ядра: сокет создаёт guardian, ядро только подключается (ADR-0012).
+RUN install -d -m 0700 -o root -g root /var/lib/aurora-guardian \
+ && install -d -m 0755 -o root -g root /etc/aurora-guardian \
+ && install -d -m 0755 -o root -g root /run/aurora-guardian
 
-# SIGTERM (по умолчанию для docker stop) запускает штатную остановку.
+# guardian работает от root, чтобы запускать aurora под uid 10001 и завершать её процессы;
+# capabilities ограничиваются при запуске контейнера (docker-compose.prod.yml).
+USER root
 STOPSIGNAL SIGTERM
-ENTRYPOINT ["/usr/local/bin/aurora"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/aurora-guardian"]

@@ -8,6 +8,9 @@
 *.pem
 *.key
 secrets/
+# Ключ владельца (aurora-admin keygen) и конфигурация guardian конкретного сервера
+aurora-owner*
+deployment/guardian.toml
 
 # Локальные данные и журналы
 /data/

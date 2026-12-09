@@ -4,11 +4,11 @@
 //! Архитектура первой версии: модульный монолит + отдельный процесс аварийной
 //! остановки (ADR-0005).
 //!
-//! Состояние: PHASE-01 — конфигурация, журналирование, категории ошибок,
-//! интерфейс компонента, состояния системы, запуск и штатная остановка.
-//! PHASE-02 (в работе) — манифест компонента, проверка зависимостей, Event Bus,
-//! State Manager. Health Monitor, Error Handler — ещё не реализованы.
+//! Состояние: PHASE-01 — конфигурация, журналирование, ошибки, запуск и остановка;
+//! PHASE-02 — зависимости, манифест, Event Bus, снимок состояния, наблюдение и восстановление;
+//! PHASE-03 (в работе) — авторизация защищённых операций и аудит (`security`).
 
+pub mod admin;
 pub mod component;
 pub mod config;
 pub mod dependency;
@@ -19,6 +19,8 @@ pub mod launcher;
 pub mod lifecycle;
 pub mod logging;
 pub mod manifest;
+pub mod secret;
+pub mod security;
 pub mod state;
 
 pub use component::Health;
@@ -31,9 +33,14 @@ pub use event::{
     CorrelationId, Event, EventError, EventFilter, EventId, EventPublisher, EventType, NewEvent,
     RecvError, Severity, Subscription,
 };
-pub use launcher::{ControlCommand, ControlError, ControlHandle, Launcher, LauncherSettings};
+pub use launcher::{
+    ComponentControl, ControlCommand, ControlError, ControlHandle, Launcher, LauncherSettings,
+};
 pub use lifecycle::SystemState;
 pub use manifest::{ComponentManifest, ManifestError, Version};
+pub use security::{
+    AccessContext, Authorized, Channel, Decision, Denied, PermissionManager, Protected, Subject,
+};
 pub use state::{ComponentStatus, StateView, SystemSnapshot};
 
 /// Версия сборки ядра (из `Cargo.toml` workspace).

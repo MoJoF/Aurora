@@ -1,0 +1,22 @@
+[package]
+name = "aurora-admin"
+description = "Утилита владельца Авроры: ключи и подписанные команды"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "aurora-admin"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+aurora-owner-auth = { path = "../owner-auth" }
+serde_json = "1.0.157"
+
+[dev-dependencies]
+tempfile = "3.27.0"
