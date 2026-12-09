@@ -9,7 +9,9 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use aurora_core::config::{self, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT};
-use aurora_core::{COMPONENT_NAME, CoreError, Environment, Launcher, VERSION, logging};
+use aurora_core::{
+    COMPONENT_NAME, CoreError, Environment, Launcher, LauncherSettings, VERSION, logging,
+};
 use tracing::{error, info};
 
 fn main() -> ExitCode {
@@ -47,7 +49,7 @@ fn run() -> Result<(), CoreError> {
         .map_err(CoreError::Runtime)?;
 
     let result = runtime.block_on(async {
-        let mut launcher = Launcher::new(config.shutdown.component_timeout());
+        let mut launcher = Launcher::new(LauncherSettings::from_config(&config));
         // Компоненты подсистем добавляются здесь по мере их реализации (PHASE-02+).
         launcher.run(shutdown_signal()).await
     });

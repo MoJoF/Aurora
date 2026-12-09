@@ -1,13 +1,16 @@
 //! Базовый интерфейс компонента и его жизненный цикл (`CORE_ARCHITECTURE.md` §6.2–6.3).
 //!
 //! Переходы состояний проверяются явно: недопустимый переход — ошибка, а не молчаливое
-//! изменение. Реестр модулей, зависимости и мониторинг состояния — PHASE-02.
+//! изменение. Сведения о компоненте — в манифесте (`manifest.rs`).
 
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 
 use crate::error::ComponentError;
+use crate::event::{EventBus, EventFilter, EventPublisher, Subscription};
+use crate::manifest::ComponentManifest;
+use crate::state::StateView;
 
 /// Упакованный future: делает трейт [`Component`] пригодным для `dyn` без макросов.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
@@ -47,6 +50,15 @@ impl ComponentId {
             return Err(invalid("допустимы только a-z, 0-9, '-' и '.'"));
         }
         Ok(Self(value))
+    }
+
+    /// Зарезервированный идентификатор, заданный самим ядром.
+    pub(crate) fn reserved(value: &'static str) -> Self {
+        debug_assert!(
+            Self::new(value).is_ok(),
+            "некорректный зарезервированный id"
+        );
+        Self(value.to_owned())
     }
 
     /// Строковое представление.
@@ -102,23 +114,88 @@ impl ComponentState {
     }
 }
 
+/// Результат проверки состояния работающего компонента (`CORE_ARCHITECTURE.md` §14).
+///
+/// Неисправность сообщается ошибкой [`ComponentError`]: её категория определяет,
+/// поможет ли перезапуск.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Health {
+    /// Компонент полностью работоспособен.
+    Healthy,
+    /// Компонент работает с ограничениями; причина попадает в журнал и события.
+    Degraded(String),
+}
+
+/// Права, которые ядро выдаёт компоненту при инициализации.
+///
+/// Компонент получает только то, что здесь есть: публикацию событий от своего
+/// имени, подписку на события и чтение состояния системы (`CORE_ARCHITECTURE.md` §7.3). Права проверки
+/// полномочий и доступ к хранилищам добавятся в PHASE-03/04.
+#[derive(Debug, Clone)]
+pub struct ComponentContext {
+    publisher: EventPublisher,
+    bus: EventBus,
+    state: StateView,
+}
+
+impl ComponentContext {
+    pub(crate) fn new(publisher: EventPublisher, bus: EventBus, state: StateView) -> Self {
+        Self {
+            publisher,
+            bus,
+            state,
+        }
+    }
+
+    /// Состояние системы и компонентов, только чтение.
+    pub fn state(&self) -> &StateView {
+        &self.state
+    }
+
+    /// Идентификатор компонента, которому выдан контекст.
+    pub fn component_id(&self) -> &ComponentId {
+        self.publisher.source()
+    }
+
+    /// Публикатор событий от имени компонента; можно клонировать в задачи.
+    pub fn publisher(&self) -> &EventPublisher {
+        &self.publisher
+    }
+
+    /// Подписка на события.
+    pub fn subscribe(&self, filter: EventFilter) -> Subscription {
+        self.bus.subscribe(self.component_id().clone(), filter)
+    }
+}
+
 /// Компонент Авроры, управляемый ядром.
 ///
 /// Порядок вызовов: `initialize` → `start` → … → `stop`. Ядро гарантирует, что
 /// методы не вызываются конкурентно и что `stop` вызывается только после успешного
 /// `initialize`. Каждый вызов ограничен тайм-аутом ядра.
 pub trait Component: Send {
-    /// Постоянный идентификатор компонента.
-    fn id(&self) -> &ComponentId;
+    /// Манифест: идентификатор, версия, назначение, зависимости.
+    ///
+    /// Ядро копирует манифест при регистрации; последующие изменения не учитываются.
+    fn manifest(&self) -> &ComponentManifest;
 
-    /// Подготовка ресурсов без начала деятельности.
-    fn initialize(&mut self) -> BoxFuture<'_, Result<(), ComponentError>>;
+    /// Подготовка ресурсов без начала деятельности. `context` — права, выданные
+    /// ядром на время работы; компонент хранит его, если они нужны.
+    fn initialize(
+        &mut self,
+        context: ComponentContext,
+    ) -> BoxFuture<'_, Result<(), ComponentError>>;
 
     /// Начало работы.
     fn start(&mut self) -> BoxFuture<'_, Result<(), ComponentError>>;
 
     /// Штатная остановка: завершить или сохранить текущие операции и освободить ресурсы.
     fn stop(&mut self) -> BoxFuture<'_, Result<(), ComponentError>>;
+
+    /// Проверка состояния работающего компонента. Вызывается периодически, только
+    /// в состояниях `Active`/`Degraded`, с тем же тайм-аутом, что и остальные операции.
+    /// Обязательна: успешный запуск ещё не означает исправность (§6.3).
+    fn check_health(&mut self) -> BoxFuture<'_, Result<Health, ComponentError>>;
 }
 
 #[cfg(test)]

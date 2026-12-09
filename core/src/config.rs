@@ -28,6 +28,14 @@ pub const DEFAULT_CONFIG_DIR: &str = "configs";
 const MAX_CONFIG_FILE_BYTES: u64 = 1024 * 1024;
 /// Допустимый диапазон тайм-аута штатной остановки, секунды.
 const SHUTDOWN_TIMEOUT_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=300;
+/// Допустимая ёмкость очереди Event Bus.
+const EVENT_BUS_CAPACITY_RANGE: std::ops::RangeInclusive<usize> = 16..=65_536;
+/// Допустимый интервал проверки состояния компонентов, секунды.
+const HEALTH_INTERVAL_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=3_600;
+/// Допустимое число автоматических перезапусков за окно.
+const MAX_RESTARTS_RANGE: std::ops::RangeInclusive<u32> = 0..=100;
+/// Допустимое окно подсчёта перезапусков, секунды.
+const RESTART_WINDOW_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=86_400;
 
 /// Окружение выполнения.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
@@ -136,6 +144,45 @@ impl ShutdownConfig {
     }
 }
 
+/// Параметры шины событий.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EventBusConfig {
+    /// Сколько последних событий хранится для подписчиков. Отставший подписчик
+    /// теряет более старые события и получает об этом явное уведомление.
+    pub capacity: usize,
+}
+
+/// Параметры проверки состояния компонентов (Health Monitor).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HealthConfig {
+    /// Интервал между проверками, секунды.
+    pub check_interval_secs: u64,
+}
+
+impl HealthConfig {
+    pub fn check_interval(&self) -> Duration {
+        Duration::from_secs(self.check_interval_secs)
+    }
+}
+
+/// Ограничение автоматических перезапусков компонента.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RecoveryConfig {
+    /// Сколько перезапусков допустимо за окно; `0` — не перезапускать автоматически.
+    pub max_restarts: u32,
+    /// Окно подсчёта перезапусков, секунды.
+    pub window_secs: u64,
+}
+
+impl RecoveryConfig {
+    pub fn window(&self) -> Duration {
+        Duration::from_secs(self.window_secs)
+    }
+}
+
 /// Конфигурация ядра.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -144,6 +191,9 @@ pub struct CoreConfig {
     pub environment: Environment,
     pub logging: LoggingConfig,
     pub shutdown: ShutdownConfig,
+    pub event_bus: EventBusConfig,
+    pub health: HealthConfig,
+    pub recovery: RecoveryConfig,
 }
 
 /// Ошибка конфигурации.
@@ -240,7 +290,45 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
             ),
         });
     }
+    check_range(
+        "event_bus.capacity",
+        config.event_bus.capacity,
+        &EVENT_BUS_CAPACITY_RANGE,
+    )?;
+    check_range(
+        "health.check_interval_secs",
+        config.health.check_interval_secs,
+        &HEALTH_INTERVAL_RANGE_SECS,
+    )?;
+    check_range(
+        "recovery.max_restarts",
+        config.recovery.max_restarts,
+        &MAX_RESTARTS_RANGE,
+    )?;
+    check_range(
+        "recovery.window_secs",
+        config.recovery.window_secs,
+        &RESTART_WINDOW_RANGE_SECS,
+    )?;
     Ok(())
+}
+
+fn check_range<T: PartialOrd + std::fmt::Display>(
+    field: &'static str,
+    value: T,
+    range: &std::ops::RangeInclusive<T>,
+) -> Result<(), ConfigError> {
+    if range.contains(&value) {
+        return Ok(());
+    }
+    Err(ConfigError::Invalid {
+        field,
+        reason: format!(
+            "значение {value} вне диапазона {}..={}",
+            range.start(),
+            range.end()
+        ),
+    })
 }
 
 #[cfg(test)]
@@ -256,6 +344,16 @@ format = "pretty"
 
 [shutdown]
 component_timeout_secs = 10
+
+[event_bus]
+capacity = 1024
+
+[health]
+check_interval_secs = 30
+
+[recovery]
+max_restarts = 3
+window_secs = 600
 "#;
 
     fn path() -> PathBuf {
@@ -322,7 +420,14 @@ component_timeout_secs = 10
     #[test]
     fn shutdown_timeout_bounds_are_enforced() {
         for bad in ["0", "301"] {
-            let text = VALID.replace("= 10", &format!("= {bad}"));
+            let text = VALID.replace(
+                "= 10
+",
+                &format!(
+                    "= {bad}
+"
+                ),
+            );
             assert!(matches!(
                 parse(&text, &path(), Environment::Development),
                 Err(ConfigError::Invalid {
@@ -332,9 +437,74 @@ component_timeout_secs = 10
             ));
         }
         for good in ["1", "300"] {
-            let text = VALID.replace("= 10", &format!("= {good}"));
+            let text = VALID.replace(
+                "= 10
+",
+                &format!(
+                    "= {good}
+"
+                ),
+            );
             assert!(parse(&text, &path(), Environment::Development).is_ok());
         }
+    }
+
+    #[test]
+    fn event_bus_capacity_bounds_are_enforced() {
+        for bad in ["0", "15", "65537"] {
+            let text = VALID.replace("= 1024", &format!("= {bad}"));
+            assert!(matches!(
+                parse(&text, &path(), Environment::Development),
+                Err(ConfigError::Invalid {
+                    field: "event_bus.capacity",
+                    ..
+                })
+            ));
+        }
+        for good in ["16", "65536"] {
+            let text = VALID.replace("= 1024", &format!("= {good}"));
+            assert!(parse(&text, &path(), Environment::Development).is_ok());
+        }
+    }
+
+    #[test]
+    fn supervision_bounds_are_enforced() {
+        let cases = [
+            (
+                "check_interval_secs = 30",
+                "check_interval_secs = 0",
+                "health.check_interval_secs",
+            ),
+            (
+                "check_interval_secs = 30",
+                "check_interval_secs = 3601",
+                "health.check_interval_secs",
+            ),
+            (
+                "max_restarts = 3",
+                "max_restarts = 101",
+                "recovery.max_restarts",
+            ),
+            (
+                "window_secs = 600",
+                "window_secs = 0",
+                "recovery.window_secs",
+            ),
+            (
+                "window_secs = 600",
+                "window_secs = 86401",
+                "recovery.window_secs",
+            ),
+        ];
+        for (from, to, expected) in cases {
+            let text = VALID.replace(from, to);
+            match parse(&text, &path(), Environment::Development) {
+                Err(ConfigError::Invalid { field, .. }) => assert_eq!(field, expected),
+                other => panic!("{to}: {other:?}"),
+            }
+        }
+        let text = VALID.replace("max_restarts = 3", "max_restarts = 0");
+        assert!(parse(&text, &path(), Environment::Development).is_ok());
     }
 
     #[test]

@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use crate::component::{ComponentId, ComponentState};
 use crate::config::ConfigError;
+use crate::dependency::DependencyError;
 use crate::lifecycle::SystemState;
 use crate::logging::LoggingError;
 
@@ -110,6 +111,21 @@ pub enum CoreError {
         source: ComponentError,
     },
 
+    /// Нарушены зависимости между компонентами (отсутствие или цикл).
+    #[error(transparent)]
+    Dependency(#[from] DependencyError),
+
+    /// Компонент нельзя запустить: его зависимость не работает.
+    #[error("компонент `{component}` не запущен: не работает зависимость `{dependency}`")]
+    DependencyNotRunning {
+        component: ComponentId,
+        dependency: ComponentId,
+    },
+
+    /// Идентификатор зарезервирован ядром.
+    #[error("идентификатор `{0}` зарезервирован ядром")]
+    ReservedComponentId(ComponentId),
+
     /// Компонент с таким идентификатором уже добавлен.
     #[error("компонент `{0}` уже добавлен")]
     DuplicateComponent(ComponentId),
@@ -149,8 +165,12 @@ impl CoreError {
         match self {
             Self::Config(_) => ErrorCategory::Configuration,
             Self::Logging(_) => ErrorCategory::Configuration,
+            // Состав системы задан неверно: перезапуск без исправления бесполезен.
+            Self::Dependency(_) => ErrorCategory::Configuration,
             Self::Component { source, .. } => source.category(),
             Self::DuplicateComponent(_)
+            | Self::ReservedComponentId(_)
+            | Self::DependencyNotRunning { .. }
             | Self::InvalidComponentTransition { .. }
             | Self::InvalidSystemTransition { .. } => ErrorCategory::Internal,
             Self::Timeout { .. } => ErrorCategory::Resource,
