@@ -12,6 +12,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aurora-admin"
+version = "0.0.1"
+dependencies = [
+ "aurora-owner-auth",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "aurora-core"
 version = "0.0.1"
 dependencies = [
