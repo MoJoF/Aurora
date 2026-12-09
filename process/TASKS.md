@@ -12,7 +12,7 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0003 | Разложить docs по разделам (DR-001) | ADMINISTRATIVE | MEDIUM | COMPLETED | ADR-0004; 50/50 файлов, ссылки с путями отсутствуют |
 | TASK-0004 | Cargo workspace, крейт `aurora-core`, бинарник `aurora` | DEVELOPMENT | HIGH | COMPLETED | `scripts/check.ps1`: fmt, clippy `-D warnings`, 1 тест — пройдены; `cargo run` выводит версию |
 | TASK-0005 | Отделение конфигурации и секретов от кода | SECURITY | HIGH | COMPLETED | `.gitignore` (исключены `.env*`, ключи), `.env.example`, `configs/README.md` |
-| TASK-0006 | Локальный PostgreSQL через Docker Compose | INFRASTRUCTURE | MEDIUM | REVIEW | `docker compose config` проверен (пароль обязателен, порт только на 127.0.0.1). Контейнер не запускался — понадобится в PHASE-04 |
+| TASK-0006 | Локальный PostgreSQL через Docker Compose | INFRASTRUCTURE | MEDIUM | IN_PROGRESS | `docker compose config` проверен (пароль обязателен, порт только на 127.0.0.1). Контейнер не запускался — понадобится в PHASE-04 |
 | TASK-0008 | Коммит результатов PHASE-00 и стратегия ветвления | DEVELOPMENT | HIGH | COMPLETED | ADR-0006. PR #1 слит владельцем в `main` (коммит слияния `ab6eb06`, 2026-12-09) |
 | TASK-0009 | Базовый CI | DEVELOPMENT | MEDIUM | COMPLETED | ADR-0007. Прогон 48274694234 в PR #1: ubuntu-latest и windows-latest — pass; по логам выполнены fmt, clippy, test (1 passed) |
 | TASK-0010 | Подтверждение ADR-0005 (монолит + отдельный guardian) | ARCHITECTURE | HIGH | COMPLETED | Утверждено владельцем 2026-12-09 |
@@ -67,12 +67,28 @@ REVIEW, COMPLETED, DEFERRED. COMPLETED ставится только после 
 | TASK-0040 | Безопасная конфигурация окружений: проверки рабочего окружения | MEDIUM | COMPLETED | staging/production: аудит только через guardian, журналы только JSON; `admin.listen` обязателен при включённом канале; guardian: `aurora` не может работать от root, пути абсолютные, хотя бы один ключ |
 | TASK-0041 | Шифрование закрытого ключа владельца паролем | MEDIUM | BACKLOG | ADR-0012, отложено |
 
+## PHASE-04 — Слой хранения и модели данных
+
+Ветка `phase-04/storage`. Решения владельца — ADR-0013, технические — ADR-0014. Спецификация:
+`docs/08-infrastructure/STORAGE_V1.md`; владение данными — `docs/02-architecture/DATA_OWNERSHIP.md`.
+
+| ID | Задача | Приоритет | Статус | Проверка / примечание |
+|---|---|---|---|---|
+| TASK-0042 | Начальная схема данных, роли базы, миграции | HIGH | IN_PROGRESS | `STORAGE_V1.md` §2, §3, §5 |
+| TASK-0043 | `aurora-storage`: Database Manager, транзакции, классификация ошибок, проверка схемы | HIGH | PLANNED | |
+| TASK-0044 | Data Access Layer: репозиторий экземпляров, проверка входных данных, версии записей | HIGH | PLANNED | |
+| TASK-0045 | Компонент ядра `storage` и секция `[database]` | HIGH | PLANNED | |
+| TASK-0046 | `aurora-backup`: копии, каталог, проверка в отдельном экземпляре, политика хранения | CRITICAL | PLANNED | |
+| TASK-0047 | Миграции и восстановление владельцем, проверка целостности | CRITICAL | PLANNED | |
+| TASK-0048 | Развёртывание, сквозная проверка восстановления, интеграционные тесты в CI | HIGH | PLANNED | |
+| TASK-0049 | Внешнее хранилище копий и шифрование копий | HIGH | BACKLOG | ADR-0013: после выбора провайдера владельцем |
+
 ## Подготовительные спецификации (до соответствующих фаз)
 
 | ID | Задача | К фазе | Статус |
 |---|---|---|---|
 | TASK-0012 | Проверяемый протокол аварийной остановки (AUDIT-007) | PHASE-03 | COMPLETED — `docs/07-security/EMERGENCY_STOP_PROTOCOL.md`, ADR-0011 |
 | TASK-0017 | Единый процесс авторизации действия (AUDIT-005) | PHASE-03 | COMPLETED — `docs/07-security/AUTHORIZATION_PROCESS.md` (версия 1; ABAC/ReBAC, подтверждения, делегирование — TBD) |
-| TASK-0018 | Матрица владения данными (AUDIT-002) | PHASE-04 | BACKLOG |
+| TASK-0018 | Матрица владения данными (AUDIT-002) | PHASE-04 | COMPLETED — `docs/02-architecture/DATA_OWNERSHIP.md` (версия 1: существующие данные; будущие — в своих фазах) |
 | TASK-0019 | Определение MVP | — | BACKLOG |
 | TASK-0020 | Корреляционные идентификаторы и trace_id в журналах | PHASE-02 (вместе с Event Bus) | COMPLETED — идентификаторы корреляции в событиях и журнале (проверено в контейнере); trace_id для распределённой трассировки не нужен, пока процесс один |
