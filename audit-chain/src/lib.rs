@@ -113,6 +113,23 @@ fn canonical(value: &serde_json::Value) -> String {
 /// # Errors
 /// [`ChainError`] — первое нарушение цепочки или формата.
 pub fn verify_file(path: &Path) -> Result<Option<AuditHead>, ChainError> {
+    scan(path, |_| {})
+}
+
+/// Читает записи проверенного журнала по порядку. Пустой или отсутствующий журнал — пустой список.
+///
+/// # Errors
+/// [`ChainError`] — нарушение цепочки: записям такого журнала доверять нельзя, ни одна не возвращается.
+pub fn read_entries(path: &Path) -> Result<Vec<serde_json::Value>, ChainError> {
+    let mut entries = Vec::new();
+    scan(path, |entry| entries.push(entry))?;
+    Ok(entries)
+}
+
+fn scan(
+    path: &Path,
+    mut visit: impl FnMut(serde_json::Value),
+) -> Result<Option<AuditHead>, ChainError> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -161,6 +178,7 @@ pub fn verify_file(path: &Path) -> Result<Option<AuditHead>, ChainError> {
             seq: line.seq,
             hash: line.hash,
         });
+        visit(line.entry);
     }
 }
 
@@ -306,6 +324,9 @@ mod tests {
         assert_eq!(log.head(), Some(head));
         assert_eq!(log.append(json!({"event": "c"})).unwrap().seq, 3);
         assert_eq!(verify_file(&path).unwrap().unwrap().seq, 3);
+        let entries = read_entries(&path).unwrap();
+        assert_eq!(entries.len(), 3);
+        assert_eq!(entries[2], json!({"event": "c"}));
     }
 
     #[test]
@@ -322,6 +343,7 @@ mod tests {
             .replacen("\"ok\"", "\"failed\"", 1);
         fs::write(&path, text).unwrap();
         assert_eq!(verify_file(&path).unwrap_err().line, 1);
+        assert!(read_entries(&path).is_err());
     }
 
     #[test]

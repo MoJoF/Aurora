@@ -1,0 +1,32 @@
+# Конфигурация окружения test: сквозные проверки в контейнере (scripts/guardian-e2e.sh).
+# Как production, но без базы данных: проверка аварийной остановки не зависит от хранилища.
+# Секреты здесь не хранятся.
+environment = "test"
+
+[logging]
+level = "info"
+format = "json"
+
+[shutdown]
+component_timeout_secs = 10
+
+[event_bus]
+capacity = 1024
+
+[health]
+check_interval_secs = 10
+
+[recovery]
+max_restarts = 3
+window_secs = 600
+
+[audit]
+# Аудит хранит guardian (ADR-0012).
+sink = "guardian"
+
+[admin]
+enabled = true
+listen = "0.0.0.0:7071"
+
+[database]
+enabled = false

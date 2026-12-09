@@ -213,6 +213,50 @@ pub struct AdminConfig {
     pub listen: Option<std::net::SocketAddr>,
 }
 
+/// Секция `[database]`: подключение ядра к PostgreSQL (`STORAGE_V1.md` §9).
+/// Пароль роли — секрет `AURORA_DB_PASSWORD` (`AURORA_DB_PASSWORD_FILE`), в конфигурации его нет.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DatabaseConfig {
+    pub enabled: bool,
+    #[serde(default)]
+    pub host: Option<String>,
+    #[serde(default = "default_db_port")]
+    pub port: u16,
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub user: Option<String>,
+    /// Наибольшее число соединений (1..=32).
+    #[serde(default = "default_db_max_connections")]
+    pub max_connections: u32,
+    /// Сколько ждать базу при запуске, повторяя попытки, секунды. Меньше `shutdown.component_timeout_secs`:
+    /// подключение выполняется внутри `initialize` компонента `storage`.
+    #[serde(default = "default_db_connect_timeout")]
+    pub connect_timeout_secs: u64,
+    /// Предел выполнения одного запроса, секунды (1..=600).
+    #[serde(default = "default_db_statement_timeout")]
+    pub statement_timeout_secs: u64,
+}
+
+const fn default_db_port() -> u16 {
+    5432
+}
+const fn default_db_max_connections() -> u32 {
+    4
+}
+const fn default_db_connect_timeout() -> u64 {
+    5
+}
+const fn default_db_statement_timeout() -> u64 {
+    30
+}
+
+/// Допустимое число соединений с базой.
+pub const DB_MAX_CONNECTIONS_RANGE: std::ops::RangeInclusive<u32> = 1..=32;
+/// Допустимые тайм-ауты базы, секунды.
+pub const DB_TIMEOUT_RANGE_SECS: std::ops::RangeInclusive<u64> = 1..=600;
+
 /// Конфигурация ядра.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -226,6 +270,7 @@ pub struct CoreConfig {
     pub recovery: RecoveryConfig,
     pub audit: AuditConfig,
     pub admin: AdminConfig,
+    pub database: DatabaseConfig,
 }
 
 /// Ошибка конфигурации.
@@ -364,6 +409,35 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
             "обязателен, если admin.enabled = true",
         ));
     }
+    if config.database.enabled {
+        for (field, value) in [
+            ("database.host", &config.database.host),
+            ("database.name", &config.database.name),
+            ("database.user", &config.database.user),
+        ] {
+            if value.as_deref().is_none_or(|v| v.trim().is_empty()) {
+                return Err(invalid(field, "обязателен, если database.enabled = true"));
+            }
+        }
+        check_range(
+            "database.max_connections",
+            config.database.max_connections,
+            &DB_MAX_CONNECTIONS_RANGE,
+        )?;
+        if config.database.connect_timeout_secs == 0
+            || config.database.connect_timeout_secs >= config.shutdown.component_timeout_secs
+        {
+            return Err(invalid(
+                "database.connect_timeout_secs",
+                "от 1 и меньше shutdown.component_timeout_secs",
+            ));
+        }
+        check_range(
+            "database.statement_timeout_secs",
+            config.database.statement_timeout_secs,
+            &DB_TIMEOUT_RANGE_SECS,
+        )?;
+    }
     // Безопасная конфигурация рабочих окружений (TASK-0040).
     if matches!(
         config.environment,
@@ -379,6 +453,12 @@ fn validate(config: &CoreConfig) -> Result<(), ConfigError> {
             return Err(invalid(
                 "logging.format",
                 "в рабочем окружении журналы только в формате json",
+            ));
+        }
+        if !config.database.enabled {
+            return Err(invalid(
+                "database.enabled",
+                "в рабочем окружении данные хранятся в базе (STORAGE_V1.md §9)",
             ));
         }
     }
@@ -432,6 +512,9 @@ sink = "file"
 file_path = "data/audit/core-audit.jsonl"
 
 [admin]
+enabled = false
+
+[database]
 enabled = false
 "#;
 
@@ -508,16 +591,17 @@ enabled = false
             })
         ));
         assert!(matches!(
-            dev(&VALID.replace("enabled = false", "enabled = true")),
+            dev(&VALID.replacen("enabled = false", "enabled = true", 1)),
             Err(ConfigError::Invalid {
                 field: "admin.listen",
                 ..
             })
         ));
-        let admin = VALID.replace(
+        let admin = VALID.replacen(
             "enabled = false",
             "enabled = true
 listen = \"127.0.0.1:7071\"",
+            1,
         );
         assert!(dev(&admin).is_ok());
     }
@@ -550,7 +634,79 @@ listen = \"127.0.0.1:7071\"",
                 ..
             })
         ));
-        assert!(p(&guardian.replace("format = \"pretty\"", "format = \"json\"")).is_ok());
+        let json = guardian.replace("format = \"pretty\"", "format = \"json\"");
+        assert!(matches!(
+            p(&json),
+            Err(ConfigError::Invalid {
+                field: "database.enabled",
+                ..
+            })
+        ));
+        assert!(p(&json.replace(DB_DISABLED, DB_ENABLED)).is_ok());
+    }
+
+    const DB_DISABLED: &str = "[database]
+enabled = false
+";
+    const DB_ENABLED: &str = "[database]
+enabled = true
+host = \"postgres\"
+name = \"aurora\"
+user = \"aurora_app\"
+";
+
+    #[test]
+    fn database_section_rules() {
+        let dev = |text: &str| parse(text, &path(), Environment::Development);
+        let enabled = VALID.replace(DB_DISABLED, DB_ENABLED);
+        let cfg = dev(&enabled).unwrap_or_else(|e| panic!("{e}"));
+        assert_eq!(cfg.database.port, 5432);
+        assert_eq!(cfg.database.max_connections, 4);
+        assert!(matches!(
+            dev(&enabled.replace(
+                "host = \"postgres\"
+",
+                ""
+            )),
+            Err(ConfigError::Invalid {
+                field: "database.host",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dev(&enabled.replace("user = \"aurora_app\"", "user = \" \"")),
+            Err(ConfigError::Invalid {
+                field: "database.user",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dev(&format!(
+                "{enabled}max_connections = 0
+"
+            )),
+            Err(ConfigError::Invalid {
+                field: "database.max_connections",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dev(&format!(
+                "{enabled}connect_timeout_secs = 10
+"
+            )),
+            Err(ConfigError::Invalid {
+                field: "database.connect_timeout_secs",
+                ..
+            })
+        ));
+        assert!(matches!(
+            dev(&format!(
+                "{enabled}password = \"x\"
+"
+            )),
+            Err(ConfigError::Parse { .. })
+        ));
     }
 
     #[test]
@@ -682,7 +838,11 @@ listen = \"127.0.0.1:7071\"",
         let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join(DEFAULT_CONFIG_DIR);
-        for env in [Environment::Development, Environment::Production] {
+        for env in [
+            Environment::Development,
+            Environment::Test,
+            Environment::Production,
+        ] {
             if let Err(e) = load_from_dir(&dir, env) {
                 panic!("configs/{env}.toml: {e}");
             }

@@ -1,0 +1,453 @@
+//! Каталог резервных копий (`STORAGE_V1.md` §6.2, `BACKUP_AND_RECOVERY.md` §12).
+//!
+//! Журнал JSONL с цепочкой SHA-256: записи только добавляются, состояние копии вычисляется из всех
+//! записей о ней. Изменять каталог может только один процесс одновременно (файловая блокировка).
+
+use std::collections::BTreeMap;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use aurora_audit_chain::{AuditLog, OpenOutcome};
+use serde::{Deserialize, Serialize};
+use tracing::error;
+
+/// Файл каталога.
+pub const CATALOG_FILE: &str = "catalog.jsonl";
+/// Файл блокировки изменений каталога и копий.
+pub const LOCK_FILE: &str = "catalog.lock";
+/// Каталог файлов копий.
+pub const COPIES_DIR: &str = "copies";
+
+/// Вид копии.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackupKind {
+    /// По расписанию: удаляется политикой хранения.
+    Scheduled,
+    /// Перед миграцией: удаляет только владелец.
+    PreMigration,
+    /// По команде владельца: удаляет только владелец.
+    Manual,
+}
+
+/// Запись каталога.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "event", deny_unknown_fields)]
+pub enum Event {
+    #[serde(rename = "backup.created")]
+    BackupCreated {
+        backup_id: String,
+        kind: BackupKind,
+        file: String,
+        size_bytes: u64,
+        sha256: String,
+        schema_version: i64,
+        program_version: String,
+        row_counts: BTreeMap<String, i64>,
+        at_unix: u64,
+    },
+    #[serde(rename = "backup.verified")]
+    BackupVerified { backup_id: String, at_unix: u64 },
+    #[serde(rename = "backup.verification_failed")]
+    BackupVerificationFailed {
+        backup_id: String,
+        reason: String,
+        at_unix: u64,
+    },
+    #[serde(rename = "backup.deleted")]
+    BackupDeleted {
+        backup_id: String,
+        reason: String,
+        at_unix: u64,
+    },
+    #[serde(rename = "migration.applied")]
+    MigrationApplied {
+        versions: Vec<i64>,
+        pre_migration_backup: Option<String>,
+        at_unix: u64,
+    },
+    #[serde(rename = "migration.failed")]
+    MigrationFailed { reason: String, at_unix: u64 },
+    #[serde(rename = "restore.completed")]
+    RestoreCompleted {
+        backup_id: String,
+        database: String,
+        previous_kept_as: String,
+        at_unix: u64,
+    },
+    #[serde(rename = "restore.failed")]
+    RestoreFailed {
+        backup_id: String,
+        reason: String,
+        at_unix: u64,
+    },
+    /// Цепочка каталога была нарушена: прежний файл сохранён, его копии не считаются проверенными.
+    #[serde(rename = "catalog.broken_preserved")]
+    CatalogBrokenPreserved {
+        preserved_as: String,
+        reason: String,
+        at_unix: u64,
+    },
+}
+
+/// Состояние проверки копии.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Verification {
+    Unverified,
+    Verified,
+    Failed(String),
+}
+
+/// Копия по данным каталога.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Copy {
+    pub id: String,
+    pub kind: BackupKind,
+    pub file: String,
+    pub size_bytes: u64,
+    pub sha256: String,
+    pub schema_version: i64,
+    pub row_counts: BTreeMap<String, i64>,
+    pub created_unix: u64,
+    pub verification: Verification,
+    pub deleted: bool,
+}
+
+/// Имя файла копии; идентификатор — UUID. Иное значение (подделанный каталог) отклоняется:
+/// путь к файлу не может выйти за каталог копий.
+#[must_use]
+pub fn file_name(id: &str) -> Option<String> {
+    uuid::Uuid::parse_str(id)
+        .ok()
+        .map(|u| format!("{}.dump", u.hyphenated()))
+}
+
+/// Состояние всех копий: последняя запись о проверке определяет результат.
+#[must_use]
+pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
+    let mut copies = BTreeMap::new();
+    for event in events {
+        match event {
+            Event::BackupCreated {
+                backup_id,
+                kind,
+                file,
+                size_bytes,
+                sha256,
+                schema_version,
+                row_counts,
+                at_unix,
+                ..
+            } => {
+                copies.insert(
+                    backup_id.clone(),
+                    Copy {
+                        id: backup_id.clone(),
+                        kind: *kind,
+                        file: file.clone(),
+                        size_bytes: *size_bytes,
+                        sha256: sha256.clone(),
+                        schema_version: *schema_version,
+                        row_counts: row_counts.clone(),
+                        created_unix: *at_unix,
+                        verification: Verification::Unverified,
+                        deleted: false,
+                    },
+                );
+            }
+            Event::BackupVerified { backup_id, .. } => {
+                if let Some(c) = copies.get_mut(backup_id) {
+                    c.verification = Verification::Verified;
+                }
+            }
+            Event::BackupVerificationFailed {
+                backup_id, reason, ..
+            } => {
+                if let Some(c) = copies.get_mut(backup_id) {
+                    c.verification = Verification::Failed(reason.clone());
+                }
+            }
+            Event::BackupDeleted { backup_id, .. } => {
+                if let Some(c) = copies.get_mut(backup_id) {
+                    c.deleted = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    copies
+}
+
+/// Плановые копии к удалению: старше `keep` последних, и только если среди оставшихся есть проверенная
+/// (`STORAGE_V1.md` §6.4). Копии перед миграцией и ручные не удаляются никогда.
+#[must_use]
+pub fn retention(copies: &BTreeMap<String, Copy>, keep: usize) -> Vec<String> {
+    let mut scheduled: Vec<&Copy> = copies
+        .values()
+        .filter(|c| c.kind == BackupKind::Scheduled && !c.deleted)
+        .collect();
+    scheduled.sort_by(|a, b| b.created_unix.cmp(&a.created_unix).then(b.id.cmp(&a.id)));
+    let (kept, older) = scheduled.split_at(keep.min(scheduled.len()));
+    if !kept
+        .iter()
+        .any(|c| c.verification == Verification::Verified)
+    {
+        return Vec::new();
+    }
+    older.iter().map(|c| c.id.clone()).collect()
+}
+
+/// Исключительный доступ к каталогу и копиям на время операции.
+#[derive(Debug)]
+pub struct CatalogLock {
+    _file: File,
+}
+
+impl CatalogLock {
+    /// Ждёт освобождения каталога другим процессом (плановая копия, команда владельца).
+    ///
+    /// # Errors
+    /// Ошибка файла блокировки или ожидание дольше `timeout`.
+    pub async fn acquire(dir: &Path, timeout: Duration) -> io::Result<Self> {
+        let file = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join(LOCK_FILE))?;
+        let started = std::time::Instant::now();
+        loop {
+            match file.try_lock() {
+                Ok(()) => return Ok(Self { _file: file }),
+                Err(std::fs::TryLockError::WouldBlock) if started.elapsed() < timeout => {
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
+                Err(std::fs::TryLockError::WouldBlock) => {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "каталог занят другой операцией",
+                    ));
+                }
+                Err(std::fs::TryLockError::Error(e)) => return Err(e),
+            }
+        }
+    }
+}
+
+/// Каталог, открытый под блокировкой.
+#[derive(Debug)]
+pub struct Catalog {
+    log: AuditLog,
+    events: Vec<Event>,
+}
+
+impl Catalog {
+    /// Открывает каталог. Нарушенная цепочка сохраняется отдельным файлом; новый каталог начинается
+    /// с записи об этом, и прежние копии в нём не числятся (не считаются проверенными).
+    ///
+    /// # Errors
+    /// Ошибки ввода-вывода или неизвестный формат записи.
+    pub fn open(dir: &Path, _lock: &CatalogLock, now_unix: u64) -> io::Result<Self> {
+        let path = dir.join(CATALOG_FILE);
+        let (log, outcome) = AuditLog::open(&path, now_unix)?;
+        let mut catalog = Self {
+            log,
+            events: Vec::new(),
+        };
+        match outcome {
+            OpenOutcome::Verified => {
+                let entries = aurora_audit_chain::read_entries(&path)
+                    .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+                for entry in entries {
+                    let event: Event = serde_json::from_value(entry).map_err(|e| {
+                        io::Error::new(io::ErrorKind::InvalidData, format!("запись каталога: {e}"))
+                    })?;
+                    catalog.events.push(event);
+                }
+            }
+            OpenOutcome::BrokenPreserved {
+                error,
+                preserved_as,
+            } => {
+                error!(
+                    reason = %error,
+                    preserved_as = %preserved_as.display(),
+                    "цепочка каталога копий нарушена: прежние копии не считаются проверенными до решения владельца"
+                );
+                catalog.append(Event::CatalogBrokenPreserved {
+                    preserved_as: preserved_as.display().to_string(),
+                    reason: error.to_string(),
+                    at_unix: now_unix,
+                })?;
+            }
+        }
+        Ok(catalog)
+    }
+
+    /// Добавляет запись (с `fsync`).
+    ///
+    /// # Errors
+    /// Ошибки ввода-вывода.
+    pub fn append(&mut self, event: Event) -> io::Result<()> {
+        let value = serde_json::to_value(&event)
+            .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+        self.log.append(value)?;
+        self.events.push(event);
+        Ok(())
+    }
+
+    /// Все записи по порядку.
+    #[must_use]
+    pub fn events(&self) -> &[Event] {
+        &self.events
+    }
+
+    /// Состояние копий.
+    #[must_use]
+    pub fn copies(&self) -> BTreeMap<String, Copy> {
+        fold(&self.events)
+    }
+
+    /// Путь к журналу каталога.
+    #[must_use]
+    pub fn path(&self) -> PathBuf {
+        self.log.path().to_path_buf()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn created(id: &str, kind: BackupKind, at: u64) -> Event {
+        Event::BackupCreated {
+            backup_id: id.into(),
+            kind,
+            file: format!("{id}.dump"),
+            size_bytes: 1,
+            sha256: "00".into(),
+            schema_version: 1,
+            program_version: "0.0.1".into(),
+            row_counts: BTreeMap::new(),
+            at_unix: at,
+        }
+    }
+
+    fn verified(id: &str) -> Event {
+        Event::BackupVerified {
+            backup_id: id.into(),
+            at_unix: 0,
+        }
+    }
+
+    #[test]
+    fn latest_verification_wins() {
+        let events = vec![
+            created("a", BackupKind::Scheduled, 1),
+            verified("a"),
+            Event::BackupVerificationFailed {
+                backup_id: "a".into(),
+                reason: "контрольная сумма".into(),
+                at_unix: 2,
+            },
+        ];
+        let copies = fold(&events);
+        assert!(matches!(copies["a"].verification, Verification::Failed(_)));
+    }
+
+    #[test]
+    fn retention_keeps_recent_and_never_owner_copies() {
+        let mut events = Vec::new();
+        for (i, id) in ["s1", "s2", "s3", "s4", "s5"].iter().enumerate() {
+            events.push(created(id, BackupKind::Scheduled, i as u64));
+        }
+        events.push(created("m", BackupKind::Manual, 0));
+        events.push(created("p", BackupKind::PreMigration, 0));
+        // Ни одна из оставляемых копий не проверена — ничего не удаляется.
+        assert!(retention(&fold(&events), 3).is_empty());
+        events.push(verified("s4"));
+        let mut gone = retention(&fold(&events), 3);
+        gone.sort();
+        assert_eq!(gone, vec!["s1".to_string(), "s2".to_string()]);
+        events.push(Event::BackupDeleted {
+            backup_id: "s1".into(),
+            reason: "политика".into(),
+            at_unix: 9,
+        });
+        assert_eq!(retention(&fold(&events), 3), vec!["s2".to_string()]);
+    }
+
+    #[test]
+    fn file_name_rejects_paths() {
+        let id = uuid::Uuid::now_v7().to_string();
+        assert_eq!(file_name(&id), Some(format!("{id}.dump")));
+        assert_eq!(file_name("../../etc/passwd"), None);
+        assert_eq!(file_name("x/y"), None);
+    }
+
+    #[test]
+    fn events_round_trip_and_survive_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lock = rt
+            .block_on(CatalogLock::acquire(dir.path(), Duration::from_secs(1)))
+            .unwrap();
+        let mut catalog = Catalog::open(dir.path(), &lock, 1).unwrap();
+        catalog.append(created("a", BackupKind::Manual, 5)).unwrap();
+        catalog.append(verified("a")).unwrap();
+        drop(catalog);
+        let catalog = Catalog::open(dir.path(), &lock, 2).unwrap();
+        assert_eq!(catalog.events().len(), 2);
+        assert_eq!(catalog.copies()["a"].verification, Verification::Verified);
+    }
+
+    #[test]
+    fn broken_catalog_forgets_previous_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let lock = rt
+            .block_on(CatalogLock::acquire(dir.path(), Duration::from_secs(1)))
+            .unwrap();
+        let mut catalog = Catalog::open(dir.path(), &lock, 1).unwrap();
+        catalog.append(created("a", BackupKind::Manual, 5)).unwrap();
+        catalog.append(verified("a")).unwrap();
+        drop(catalog);
+        let path = dir.path().join(CATALOG_FILE);
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("manual", "scheduled");
+        std::fs::write(&path, text).unwrap();
+        let catalog = Catalog::open(dir.path(), &lock, 2).unwrap();
+        assert!(catalog.copies().is_empty());
+        assert!(matches!(
+            catalog.events()[0],
+            Event::CatalogBrokenPreserved { .. }
+        ));
+    }
+
+    #[test]
+    fn second_holder_waits_for_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let first = rt
+            .block_on(CatalogLock::acquire(dir.path(), Duration::from_secs(1)))
+            .unwrap();
+        let second = rt.block_on(CatalogLock::acquire(dir.path(), Duration::from_millis(600)));
+        assert_eq!(second.unwrap_err().kind(), io::ErrorKind::TimedOut);
+        drop(first);
+        assert!(
+            rt.block_on(CatalogLock::acquire(dir.path(), Duration::from_secs(1)))
+                .is_ok()
+        );
+    }
+}

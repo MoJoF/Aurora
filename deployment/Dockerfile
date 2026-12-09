@@ -1,8 +1,9 @@
-# Образ Авроры: аварийный контроллер `aurora-guardian` и основной процесс `aurora`
-# (ADR-0005, ADR-0011, docs/07-security/EMERGENCY_STOP_PROTOCOL.md §3).
+# Образы Авроры (сборка из корня репозитория):
+#   docker build -f deployment/Dockerfile -t aurora:dev .                          — ядро и guardian
+#   docker build -f deployment/Dockerfile --target backup -t aurora-backup:dev .   — резервирование
 #
-# Сборка из корня репозитория:
-#   docker build -f deployment/Dockerfile -t aurora:dev .
+# Образ ядра: аварийный контроллер `aurora-guardian` и основной процесс `aurora`
+# (ADR-0005, ADR-0011, docs/07-security/EMERGENCY_STOP_PROTOCOL.md §3).
 # Запуск — deployment/docker-compose.prod.yml (ограничения привилегий, порт только на 127.0.0.1).
 #
 # Процессы в контейнере:
@@ -20,22 +21,42 @@ COPY owner-auth/Cargo.toml owner-auth/Cargo.toml
 COPY audit-chain/Cargo.toml audit-chain/Cargo.toml
 COPY guardian/Cargo.toml guardian/Cargo.toml
 COPY admin/Cargo.toml admin/Cargo.toml
-RUN for crate in core owner-auth audit-chain guardian admin; do \
+COPY secret/Cargo.toml secret/Cargo.toml
+COPY storage/Cargo.toml storage/Cargo.toml
+COPY backup/Cargo.toml backup/Cargo.toml
+# Миграции встраиваются в двоичные файлы при компиляции.
+COPY storage/migrations storage/migrations
+RUN for crate in core owner-auth audit-chain guardian admin secret storage backup; do \
       mkdir -p $crate/src && echo 'fn main() {}' > $crate/src/main.rs && touch $crate/src/lib.rs; \
     done \
- && cargo build --release --locked -p aurora-core -p aurora-guardian \
- && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src
+ && cargo build --release --locked -p aurora-core -p aurora-guardian -p aurora-backup \
+ && rm -rf core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src backup/src
 
 COPY core/src core/src
 COPY owner-auth/src owner-auth/src
 COPY audit-chain/src audit-chain/src
 COPY guardian/src guardian/src
 COPY admin/src admin/src
+COPY secret/src secret/src
+COPY storage/src storage/src
+COPY backup/src backup/src
 # Обновляем время изменения, чтобы cargo пересобрал крейты после заглушек.
-RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src -name '*.rs' -exec touch {} + \
- && cargo build --release --locked -p aurora-core -p aurora-guardian
+RUN find core/src owner-auth/src audit-chain/src guardian/src admin/src secret/src storage/src backup/src -name '*.rs' -exec touch {} + \
+ && cargo build --release --locked -p aurora-core -p aurora-guardian -p aurora-backup
 
-# ---- Выполнение ----
+# ---- Резервирование (STORAGE_V1.md §6, ADR-0013) ----
+# Программы PostgreSQL той же основной версии, что и сервер: pg_dump, pg_restore и временный экземпляр
+# для проверки копий. Процесс работает от пользователя postgres, без доступа к данным ядра и guardian.
+FROM postgres:18-trixie AS backup
+COPY --from=build /src/target/release/aurora-backup /usr/local/bin/aurora-backup
+RUN install -d -m 0700 -o postgres -g postgres /var/lib/aurora-backup
+ENV AURORA_BACKUP_DIR=/var/lib/aurora-backup
+USER postgres
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/aurora-backup"]
+CMD ["serve"]
+
+# ---- Ядро и guardian (образ по умолчанию: последняя стадия) ----
 FROM debian:trixie-slim AS runtime
 
 # tini — минимальный init: собирает завершившиеся процессы-сироты и передаёт сигналы guardian.

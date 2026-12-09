@@ -34,9 +34,23 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # Интеграционные тесты хранилища на настоящем PostgreSQL (STORAGE_V1.md §11).
+      # На Linux пропуск этих тестов — ошибка (AURORA_REQUIRE_DB_TESTS=1).
+      - name: PostgreSQL for tests
+        if: runner.os == 'Linux'
+        run: |
+          docker run -d --name aurora-test-pg -p 127.0.0.1:5432:5432 \
+            -e POSTGRES_USER=aurora -e POSTGRES_PASSWORD=ci-only-password -e POSTGRES_DB=postgres \
+            postgres:18-alpine
+          for i in $(seq 1 60); do
+            docker exec aurora-test-pg pg_isready -h 127.0.0.1 -U aurora && break
+            sleep 1
+          done
+          echo "AURORA_TEST_DATABASE_URL=postgres://aurora:ci-only-password@127.0.0.1:5432/postgres" >> "$GITHUB_ENV"
+          echo "AURORA_REQUIRE_DB_TESTS=1" >> "$GITHUB_ENV"
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --all-features --locked
 
   docker:
     name: Docker image
@@ -45,7 +59,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Build
-        run: docker build -f deployment/Dockerfile -t aurora:ci .
+        run: |
+          docker build -f deployment/Dockerfile -t aurora:ci .
+          docker build -f deployment/Dockerfile --target backup -t aurora-backup:ci .
       # Без AURORA_ENV ядро обязано отказаться стартовать с кодом 78 (EX_CONFIG).
       - name: Core refuses to start without environment
         run: |
@@ -59,3 +75,7 @@ jobs:
       # Аварийная остановка, разделение привилегий, блокировка после перезапуска, снятие, штатная остановка.
       - name: Emergency stop end-to-end
         run: bash scripts/guardian-e2e.sh aurora:ci target/debug/aurora-admin
+      # Миграции владельцем, запись ядром, копия и её проверка, восстановление после потери данных,
+      # отказ при подключённом ядре, испорченная копия, плановое резервирование.
+      - name: Storage and backup end-to-end
+        run: bash scripts/storage-e2e.sh aurora:ci aurora-backup:ci

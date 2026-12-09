@@ -1,0 +1,22 @@
+//! Слой хранения Авроры (`docs/08-infrastructure/STORAGE_V1.md`, ADR-0013, ADR-0014).
+//!
+//! - [`Database`] — Database Manager: пул соединений, повтор при недоступности, транзакции;
+//! - [`schema`] — встроенные миграции и сверка версии схемы;
+//! - [`system`] — Data Access Layer области `system`;
+//! - [`roles`] — роли базы и назначение паролей;
+//! - [`StorageError`] — классификация ошибок хранения.
+//!
+//! Запросы только параметризованные: sqlx принимает как текст запроса лишь строковые константы, а
+//! исключения (`AssertSqlSafe`) не содержат входных данных.
+
+pub mod database;
+pub mod error;
+pub mod roles;
+pub mod schema;
+pub mod system;
+#[cfg(feature = "testing")]
+pub mod testing;
+
+pub use database::{ConnectOptions, Database, Transaction};
+pub use error::{SchemaError, StorageError};
+pub use uuid::Uuid;

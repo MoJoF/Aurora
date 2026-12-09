@@ -162,6 +162,10 @@ pub enum CoreError {
     #[error(transparent)]
     Audit(#[from] crate::security::audit::AuditError),
 
+    /// Секрет не задан или не читается (значение в сообщение не попадает).
+    #[error(transparent)]
+    Secret(#[from] aurora_secret::SecretError),
+
     /// Не удалось открыть административный канал.
     #[error("административный канал {address}: {source}")]
     AdminListen {
@@ -189,6 +193,8 @@ impl CoreError {
             Self::ShutdownIncomplete(_) => ErrorCategory::Critical,
             Self::Runtime(_) => ErrorCategory::Resource,
             Self::Audit(_) => ErrorCategory::Storage,
+            // Секрет задаёт владелец: без исправления перезапуск бесполезен.
+            Self::Secret(_) => ErrorCategory::Configuration,
             Self::AdminListen { .. } => ErrorCategory::Network,
         }
     }

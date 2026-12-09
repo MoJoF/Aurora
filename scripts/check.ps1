@@ -10,7 +10,7 @@ function Invoke-Step([string]$Name, [scriptblock]$Command) {
 }
 
 Invoke-Step 'cargo fmt --check'   { cargo fmt --all -- --check }
-Invoke-Step 'cargo clippy'        { cargo clippy --workspace --all-targets -- -D warnings }
-Invoke-Step 'cargo test'          { cargo test --workspace }
+Invoke-Step 'cargo clippy'        { cargo clippy --workspace --all-targets --all-features -- -D warnings }
+Invoke-Step 'cargo test'          { cargo test --workspace --all-features }
 
 Write-Host 'Все проверки пройдены.'

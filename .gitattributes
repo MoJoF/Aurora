@@ -3,3 +3,5 @@
 *.sh        text eol=lf
 Dockerfile  text eol=lf
 *.toml      text eol=lf
+# Контрольная сумма миграции считается по байтам файла: одинаковые окончания строк на всех ОС.
+*.sql text eol=lf
