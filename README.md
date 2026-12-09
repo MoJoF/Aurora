@@ -54,7 +54,8 @@ docker compose --env-file .env -f deployment/docker-compose.dev.yml up -d
 # Ядро с базой требует идентичность (docs/03-identity-memory/IDENTITY_V1.md): ключ вне репозитория
 cargo run --bin aurora -- identity keygen $env:USERPROFILE\aurora-dev\identity_key
 $env:AURORA_IDENTITY_KEY_FILE = "$env:USERPROFILE\aurora-dev\identity_key"
-cargo run --bin aurora -- identity init     # один раз; затем запуск ядра как обычно
+cargo run --bin aurora -- identity init     # один раз
+cargo run --bin aurora -- personality init  # один раз: профиль, утверждённый владельцем; затем запуск ядра
 ```
 
 Рабочий запуск на сервере, секреты, резервирование и команды владельца — `deployment/README.md`.
@@ -62,7 +63,7 @@ cargo run --bin aurora -- identity init     # один раз; затем зап
 ## Состояние
 
 Реализованы каркас (PHASE-01), центральное ядро (PHASE-02), безопасность и контроль владельца (PHASE-03),
-слой хранения и резервирование (PHASE-04), идентичность Авроры (PHASE-05); идёт PHASE-06 — личность и
-характер. Функциональность личности, памяти и интеллекта ещё не реализована — см. `process/PROJECT_STATUS.md`.
+слой хранения и резервирование (PHASE-04), идентичность Авроры (PHASE-05), личность и
+характер (PHASE-06, ждёт слияния). Общения, памяти и интеллекта ещё нет — см. `process/PROJECT_STATUS.md`.
 
 Коды выхода `aurora`: `0` — штатное завершение, `78` — ошибка конфигурации, `70` — прочие ошибки.

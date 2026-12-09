@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Сквозная проверка хранилища, резервирования и идентичности в контейнерах
-# (docs/08-infrastructure/STORAGE_V1.md §11, docs/03-identity-memory/IDENTITY_V1.md).
+# Сквозная проверка хранилища, резервирования, идентичности и личности в контейнерах
+# (docs/08-infrastructure/STORAGE_V1.md §11, docs/03-identity-memory/IDENTITY_V1.md,
+# docs/03-identity-memory/PERSONALITY_V1.md).
 #
 # Использование: scripts/storage-e2e.sh <образ ядра> <образ резервирования>
 # Требования: Docker. Создаёт и удаляет сеть, контейнеры и тома.
@@ -72,6 +73,14 @@ identity() {
     -e AURORA_IDENTITY_KEY_FILE="/keys/${KEY:-identity_key}" \
     -v "$(host_path "$WORK"):/cfg:ro" -v "$KEYS:/keys" \
     "$CORE_IMAGE" identity "$@"
+}
+# Команды владельца для личности; stdin передаётся команде (изменение через `change -`).
+personality() {
+  docker run --rm -i --network "$NET" --user 10001 --entrypoint /usr/local/bin/aurora \
+    -e AURORA_ENV=test -e AURORA_CONFIG_DIR=/cfg -e AURORA_DB_PASSWORD="$APP_PW" \
+    -e AURORA_IDENTITY_KEY_FILE="/keys/${KEY:-identity_key}" \
+    -v "$(host_path "$WORK"):/cfg:ro" -v "$KEYS:/keys:ro" \
+    "$CORE_IMAGE" personality "$@"
 }
 # Значение поля JSON-вывода: json_field <поле> <текст>.
 json_field() { echo "$2" | sed -n "s/.*\"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" | head -1; }
@@ -171,7 +180,7 @@ pass "ядро не работает с неподготовленной баз�
 
 # --- 3. Миграции владельцем: пустая база — без копии; повтор — ничего не делает ---
 out=$(backup migrate)
-echo "$out" | grep -q '"applied":\[1,2\]' || fail "первая миграция: $out"
+echo "$out" | grep -q '"applied":\[1,2,3\]' || fail "первая миграция: $out"
 out=$(backup migrate)
 echo "$out" | grep -q '"applied":\[\]' || fail "повторная миграция: $out"
 backup provision-roles
@@ -192,26 +201,43 @@ expect_code 1 identity init | grep -q "уже существует" || fail "п�
 identity verify | grep -q '"status": "ok"' || fail "verify после создания"
 pass "идентичность $AURORA_ID создана владельцем; повторное создание отклонено"
 
-# --- 6. Ядро проверяет идентичность и регистрирует экземпляр как её представителя ---
+# --- 6. Без личности ядро не запускается; начальный профиль создаёт владелец, один раз ---
+core_refuses 78 "aurora personality init"
+[ "$(sql "SELECT count(*) FROM personality.events")" = "0" ] || fail "ядро создало личность"
+[ "$(sql "SELECT count(*) FROM system.instances")" = "0" ] || fail "экземпляр без личности"
+out=$(personality init --reason "первый запуск")
+[ "$(json_field profile_version "$out")" = "1" ] || fail "personality init: $out"
+expect_code 1 personality init | grep -q "уже создана" || fail "повторное создание личности не отклонено"
+personality verify | grep -q '"status": "ok"' || fail "personality verify после создания"
+# Выбор владельца (PERSONALITY_V1.md §3.1): спокойная эмоциональность, дружба.
+out=$(personality show)
+echo "$out" | tr -d ' \n' | grep -q '"key":"emotional-expressiveness","kind":"trait","name":"[^"]*","stability":"[a-z]*","strength":25' \
+  || fail "в профиле нет выбора владельца: $out"
+echo "$out" | grep -q '"basis": "friend"' || fail "в профиле нет основы отношений: $out"
+pass "без личности ядро не запускается (код 78); начальный профиль создан владельцем, повтор отклонён"
+
+# --- 7. Ядро проверяет идентичность и личность, регистрирует экземпляр как представителя идентичности ---
 start_core
 wait_running 1
 FIRST_ID=$(sql "SELECT id FROM system.instances")
 [ "$(sql "SELECT aurora_id FROM system.instances")" = "$AURORA_ID" ] || fail "экземпляр не связан с идентичностью"
-pass "ядро зарегистрировало экземпляр $FIRST_ID идентичности $AURORA_ID"
+docker logs "$CORE" 2>&1 | grep -q "личность проверена" || fail "ядро не проверило личность"
+pass "ядро проверило личность и зарегистрировало экземпляр $FIRST_ID идентичности $AURORA_ID"
 
-# --- 7. Копия создаётся и проверяется восстановлением в отдельный экземпляр ---
+# --- 8. Копия создаётся и проверяется восстановлением в отдельный экземпляр ---
 COPY_A=$(backup create 2>/dev/null | tail -1)
 line=$(backup list | grep "$COPY_A")
 echo "$line" | grep -q '"verification":"verified"' || fail "копия $COPY_A не проверена: $line"
 echo "$line" | grep -q "\"aurora_id\":\"$AURORA_ID\"" || fail "в каталоге нет идентичности копии: $line"
-pass "копия $COPY_A создана и проверена, идентичность отмечена в каталоге"
+echo "$line" | grep -q '"profile_version":1' || fail "в каталоге нет личности копии: $line"
+pass "копия $COPY_A создана и проверена, идентичность и личность отмечены в каталоге"
 
-# --- 8. Штатная остановка отмечает экземпляр ---
+# --- 9. Штатная остановка отмечает экземпляр ---
 stop_core
 [ "$(sql "SELECT status FROM system.instances WHERE id = '$FIRST_ID'")" = "stopped" ] || fail "экземпляр не отмечен остановленным"
 pass "штатная остановка ядра — код 0, экземпляр отмечен stopped"
 
-# --- 9. Потеря данных; восстановление при работающем ядре запрещено ---
+# --- 10. Потеря данных; восстановление при работающем ядре запрещено ---
 sql "DELETE FROM system.instances" >/dev/null
 start_core
 wait_running 1
@@ -220,7 +246,7 @@ echo "$out" | grep -q "ядро подключено" || fail "ожидался 
 stop_core
 pass "восстановление при подключённом ядре отклонено"
 
-# --- 10. Восстановление владельцем: данные возвращены, прежняя база сохранена ---
+# --- 11. Восстановление владельцем: данные возвращены, прежняя база сохранена ---
 out=$(backup restore "$COPY_A")
 PREVIOUS=$(echo "$out" | tail -1 | sed -n 's/.*"previous_kept_as":"\([a-z0-9_]*\)".*/\1/p')
 [ -n "$PREVIOUS" ] || fail "нет имени сохранённой базы: $out"
@@ -229,7 +255,7 @@ PREVIOUS=$(echo "$out" | tail -1 | sed -n 's/.*"previous_kept_as":"\([a-z0-9_]*\
 [ "$(sql "SELECT count(*) FROM system.instances" "$PREVIOUS")" = "1" ] || fail "прежняя база не сохранена"
 pass "база восстановлена из $COPY_A, прежняя сохранена как $PREVIOUS"
 
-# --- 11. Ядро работает на восстановленной базе с той же идентичностью ---
+# --- 12. Ядро работает на восстановленной базе с той же идентичностью ---
 start_core
 wait_running 2
 stop_core
@@ -237,7 +263,35 @@ stop_core
   || fail "после восстановления идентичность изменилась"
 pass "ядро запускается на восстановленной базе; идентичность прежняя"
 
-# --- 12. Подмена истории обнаруживается; копия подменённой базы ненадёжна; восстановление исправляет ---
+# --- 13. Изменение личности владельцем; подмена её истории обнаруживается; восстановление возвращает профиль ---
+cat > "$WORK/change.json" <<'JSON'
+{"type":"element.added","element":{"kind":"interest","key":"astronomy","name":"Астрономия","description":"","level":40,"status":"active"}}
+JSON
+out=$(personality change - --reason "владелец рассказал о звёздах" < "$WORK/change.json")
+[ "$(json_field profile_version "$out")" = "2" ] || fail "personality change: $out"
+expect_code 2 personality change - < "$WORK/change.json" | grep -q "основание" || fail "изменение без основания не отклонено"
+out=$(personality history)
+echo "$out" | grep -q '"initiator": "owner-console"' || fail "в истории нет инициатора: $out"
+echo "$out" | grep -q "владелец рассказал о звёздах" || fail "в истории нет основания: $out"
+# В восстановленной копии экземпляр $FIRST_ID отмечен работающим (копия сделана при работающем ядре).
+start_core
+wait_running 2
+docker logs "$CORE" 2>&1 | grep -q '"profile_version":2' || fail "ядро не загрузило профиль версии 2"
+stop_core
+# Подмена силы черты администратором базы.
+sql "UPDATE personality.events SET payload = convert_to(replace(convert_from(payload, 'UTF8'), '\"strength\":25', '\"strength\":90'), 'UTF8') WHERE seq = 1" >/dev/null
+core_refuses 70 "нарушена целостность личности"
+expect_code 1 personality verify | grep -q "нарушена целостность личности" || fail "personality verify не обнаружил подмену"
+backup_refused create >/dev/null
+backup list | grep '"verification":"failed' | grep -q "личность в копии не прошла проверку" \
+  || fail "копия базы с подменённой личностью не отмечена ненадёжной"
+backup restore "$COPY_A" >/dev/null
+out=$(personality verify)
+echo "$out" | grep -q '"status": "ok"' || fail "после восстановления личность не цела: $out"
+[ "$(json_field profile_version "$out")" = "1" ] || fail "личность не вернулась к версии копии: $out"
+pass "владелец изменил личность (версия 2); подмена её истории — ядро не запускается (код 70), копия ненадёжна; восстановление вернуло профиль версии 1"
+
+# --- 14. Подмена истории идентичности обнаруживается; копия подменённой базы ненадёжна; восстановление исправляет ---
 sql "UPDATE identity.events SET payload = convert_to(replace(convert_from(payload, 'UTF8'), 'Аврора', 'Другая'), 'UTF8')" >/dev/null
 core_refuses 70 "нарушена целостность идентичности"
 expect_code 1 identity verify | grep -q "нарушена целостность" || fail "verify не обнаружил подмену"
@@ -248,14 +302,15 @@ backup restore "$COPY_A" >/dev/null
 identity verify | grep -q '"status": "ok"' || fail "после восстановления идентичность не цела"
 pass "подмена истории: ядро не запускается (код 70), копия ненадёжна; восстановление из $COPY_A вернуло целую историю"
 
-# --- 13. Чужая идентичность: восстановление поверх неё отклоняется; без идентичности — разрешено ---
-sql "TRUNCATE system.instances, identity.events, identity.aurora" >/dev/null
+# --- 15. Чужая идентичность: восстановление поверх неё отклоняется; без идентичности — разрешено ---
+WIPE="TRUNCATE system.instances, personality.events, personality.head, identity.events, identity.aurora"
+sql "$WIPE" >/dev/null
 KEY=other_key identity keygen /keys/other_key >/dev/null
 OTHER_ID=$(json_field aurora_id "$(KEY=other_key identity init)")
 [ -n "$OTHER_ID" ] && [ "$OTHER_ID" != "$AURORA_ID" ] || fail "вторая идентичность не создана"
 backup_refused restore "$COPY_A" | grep -q "другой идентичности" || fail "восстановление чужой идентичности не отклонено"
 [ "$(sql "SELECT aurora_id FROM identity.aurora")" = "$OTHER_ID" ] || fail "отклонённое восстановление изменило базу"
-sql "TRUNCATE system.instances, identity.events, identity.aurora" >/dev/null
+sql "$WIPE" >/dev/null
 backup restore "$COPY_A" >/dev/null
 [ "$(sql "SELECT aurora_id FROM identity.aurora")" = "$AURORA_ID" ] || fail "идентичность не восстановлена"
 start_core
@@ -263,7 +318,7 @@ wait_running 2
 stop_core
 pass "копия идентичности $AURORA_ID не восстанавливается поверх $OTHER_ID; после потери данных — восстанавливается"
 
-# --- 14. Смена ключа: Aurora ID прежний, старый ключ больше не принимается ---
+# --- 16. Смена ключа: Aurora ID прежний, старый ключ больше не принимается, личность остаётся верной ---
 identity keygen /keys/identity_key_2 >/dev/null
 out=$(identity rotate-key /keys/identity_key_2 --reason "плановая смена")
 [ "$(json_field aurora_id "$out")" = "$AURORA_ID" ] || fail "смена ключа изменила aurora_id: $out"
@@ -273,9 +328,17 @@ KEY=identity_key_2 start_core
 wait_running 2
 stop_core
 KEY=identity_key_2 identity verify | grep -q '"status": "ok"' || fail "verify с новым ключом"
-pass "ключ сменён (версия 2), прежний ключ отклоняется, ядро работает с новым"
+# История личности, подписанная прежним ключом, остаётся верной; новые изменения подписываются новым ключом,
+# прежний ключ их подписать не может.
+KEY=identity_key_2 personality verify | grep -q '"status": "ok"' || fail "personality verify с новым ключом"
+expect_code 1 personality change - --reason "старым ключом" < "$WORK/change.json" | grep -q "версии 1" \
+  || fail "прежний ключ подписал изменение личности"
+out=$(KEY=identity_key_2 personality change - --reason "новым ключом" < "$WORK/change.json")
+[ "$(json_field profile_version "$out")" = "2" ] || fail "изменение новым ключом: $out"
+KEY=identity_key_2 personality history --limit 1 | grep -q '"key_version": 2' || fail "событие не подписано ключом версии 2"
+pass "ключ сменён (версия 2), прежний ключ отклоняется; история личности верна, новые изменения подписаны новым ключом"
 
-# --- 15. Испорченная копия обнаруживается и не используется ---
+# --- 17. Испорченная копия обнаруживается и не используется ---
 COPY_B=$(backup create 2>/dev/null | tail -1)
 docker run --rm -v "$VOLUME:/var/lib/aurora-backup" --entrypoint sh "$BACKUP_IMAGE" \
   -c "printf 'x' >> /var/lib/aurora-backup/copies/$COPY_B.dump"
@@ -286,7 +349,7 @@ out=$(backup_refused check)
 echo "$out" | grep -q "$COPY_B" || fail "проверка целостности не назвала испорченную копию: $out"
 pass "испорченная копия $COPY_B отмечена ненадёжной, восстановление из неё отклонено"
 
-# --- 16. Плановое резервирование и штатная остановка процесса ---
+# --- 18. Плановое резервирование и штатная остановка процесса ---
 docker run -d --name "$SERVE" --network "$NET" -v "$VOLUME:/var/lib/aurora-backup" \
   -e AURORA_DB_HOST="$PG" -e AURORA_DB_NAME="$DB" -e AURORA_BACKUP_DB_PASSWORD="$BACKUP_PW" \
   -e AURORA_BACKUP_INTERVAL_SECS=3600 "$BACKUP_IMAGE" >/dev/null
@@ -303,10 +366,11 @@ docker stop -t 20 "$SERVE" >/dev/null
 backup list | grep '"kind":"scheduled"' | grep -q '"verification":"verified"' || fail "плановой проверенной копии нет"
 pass "плановая копия создана и проверена; остановка процесса — код 0"
 
-# --- 17. Миграция непустой базы: сначала проверенная копия; схема новее программы — отказ ---
+# --- 19. Миграция непустой базы: сначала проверенная копия; схема новее программы — отказ ---
 # Номер применённой миграции подменяется: база непустая, встроенная миграция 1 «не применена», а в базе
 # есть неизвестная программе миграция. Ожидается: копия pre-migration создана и проверена, затем отказ.
-# Успешная миграция непустой базы проверяется тестом storage/tests/identity.rs (схема 1 → 2 с данными).
+# Успешная миграция непустой базы проверяется тестами storage/tests/identity.rs (схема 1 → 2 с данными) и
+# storage/tests/personality.rs (2 → 3 с идентичностью).
 INSTANCES=$(sql "SELECT count(*) FROM system.instances")
 sql "UPDATE _sqlx_migrations SET version = 999999 WHERE version = 1" >/dev/null
 set +e
@@ -319,7 +383,7 @@ backup list | grep '"kind":"pre-migration"' | grep -q '"verification":"verified"
 [ "$(sql "SELECT count(*) FROM system.instances")" = "$INSTANCES" ] || fail "неудачная миграция изменила данные"
 pass "перед миграцией создана и проверена копия; миграция схемы новее программы отклонена (код $code), данные не изменены"
 
-# --- 18. Цепочка каталога цела ---
+# --- 20. Цепочка каталога цела ---
 docker run --rm -v "$VOLUME:/b:ro" --entrypoint /usr/local/bin/aurora-guardian "$CORE_IMAGE" \
   verify-audit /b/catalog.jsonl >/dev/null || fail "цепочка каталога нарушена"
 pass "цепочка каталога копий цела"

@@ -40,7 +40,8 @@ pub enum Command {
 /// Ошибка команды с кодом выхода.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CliError {
-    #[error("{0}\n{USAGE}")]
+    /// Ошибка в аргументах; текст включает справку по командам.
+    #[error("{0}")]
     Usage(String),
     #[error("{0}")]
     Refused(String),
@@ -63,7 +64,7 @@ impl CliError {
     }
 }
 
-fn reason_option(rest: &[String]) -> Result<Option<Reason>, CliError> {
+pub(crate) fn reason_option(rest: &[String]) -> Result<Option<Reason>, CliError> {
     match rest {
         [] => Ok(None),
         [flag, text] if flag == "--reason" => Reason::new(text.as_str())
@@ -86,8 +87,10 @@ pub fn parse(args: &[String]) -> Result<Command, CliError> {
         [cmd, path, rest @ ..] if cmd == "rotate-key" && !path.starts_with("--") => Ok(
             Command::RotateKey(PathBuf::from(path), reason_option(rest)?),
         ),
-        [] => Err(CliError::Usage("не указана команда".into())),
-        _ => Err(CliError::Usage("неизвестная команда или аргументы".into())),
+        [] => Err(CliError::Usage(format!("не указана команда\n{USAGE}"))),
+        _ => Err(CliError::Usage(format!(
+            "неизвестная команда или аргументы\n{USAGE}"
+        ))),
     }
 }
 
@@ -103,7 +106,7 @@ fn identity_failure(error: IdentityError) -> CliError {
     }
 }
 
-fn storage_failure(error: &StorageError) -> CliError {
+pub(crate) fn storage_failure(error: &StorageError) -> CliError {
     match error {
         StorageError::Schema(_) | StorageError::Permission(_) => CliError::Config(format!(
             "{error} (схему обновляет владелец командой `aurora-backup migrate`)"
@@ -131,7 +134,7 @@ fn describe(identity: &VerifiedIdentity) -> Value {
 }
 
 /// Загружает ключ из секрета `name` (`<name>_FILE` или `<name>`), проверяя права файла.
-fn load_key(
+pub(crate) fn load_key(
     name: &str,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<IdentitySigningKey, CliError> {
@@ -172,7 +175,7 @@ fn write_new_key(path: &Path, key: &IdentitySigningKey) -> Result<(), CliError> 
         .map_err(failure)
 }
 
-async fn connect(env: &dyn Fn(&str) -> Option<String>) -> Result<Database, CliError> {
+pub(crate) async fn connect(env: &dyn Fn(&str) -> Option<String>) -> Result<Database, CliError> {
     let environment = Environment::from_env_value(env(ENV_VAR_ENVIRONMENT).as_deref())
         .map_err(|e| CliError::Config(e.to_string()))?;
     let dir = env(ENV_VAR_CONFIG_DIR).unwrap_or_else(|| DEFAULT_CONFIG_DIR.to_owned());

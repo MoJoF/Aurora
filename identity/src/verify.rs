@@ -55,6 +55,8 @@ pub struct VerifiedIdentity {
     pub identity_version: i64,
     /// Открытые ключи по версиям: индекс 0 — версия 1. Последний — текущий.
     keys: Vec<IdentityPublicKey>,
+    /// Время введения каждой версии ключа, мс Unix (тот же порядок, что `keys`).
+    keys_introduced_at_ms: Vec<i64>,
     pub head: HistoryHead,
     /// Версия записи идентичности (для изменения с проверкой одновременности).
     pub record_version: i64,
@@ -94,6 +96,37 @@ impl VerifiedIdentity {
             .and_then(|i| i32::try_from(i + 1).ok())
     }
 
+    /// Открытый ключ версии `version`.
+    #[must_use]
+    pub fn key(&self, version: i32) -> Option<&IdentityPublicKey> {
+        usize::try_from(version)
+            .ok()
+            .and_then(|v| v.checked_sub(1))
+            .and_then(|i| self.keys.get(i))
+    }
+
+    /// Когда ключ версии `version` введён (событие создания или смены ключа), мс Unix.
+    #[must_use]
+    pub fn key_introduced_at_ms(&self, version: i32) -> Option<i64> {
+        usize::try_from(version)
+            .ok()
+            .and_then(|v| v.checked_sub(1))
+            .and_then(|i| self.keys_introduced_at_ms.get(i))
+            .copied()
+    }
+
+    /// Когда ключ версии `version` перестал действовать (введена следующая версия), мс Unix.
+    /// `None` — версия текущая или неизвестна.
+    #[must_use]
+    pub fn key_retired_at_ms(&self, version: i32) -> Option<i64> {
+        // Версия v вводится элементом v − 1, следующая версия — элементом v.
+        usize::try_from(version)
+            .ok()
+            .filter(|v| *v >= 1)
+            .and_then(|v| self.keys_introduced_at_ms.get(v))
+            .copied()
+    }
+
     /// Якорь доверия: закрытый ключ из секрета должен быть текущим ключом идентичности.
     ///
     /// # Errors
@@ -126,6 +159,7 @@ pub fn verify(
         return Err(IntegrityError::EmptyHistory);
     }
     let mut keys: Vec<IdentityPublicKey> = Vec::new();
+    let mut keys_introduced_at_ms: Vec<i64> = Vec::new();
     let mut created: Option<(String, i64)> = None;
     let mut prev_hash: Option<String> = None;
 
@@ -232,7 +266,10 @@ pub fn verify(
         if !signer.is_some_and(|key| key.verify(&signed, &row.signature)) {
             return Err(IntegrityError::Signature { seq });
         }
-        keys.extend(introduced);
+        if let Some(key) = introduced {
+            keys.push(key);
+            keys_introduced_at_ms.push(payload.recorded_at_ms);
+        }
         prev_hash = Some(event::hex(&hash));
     }
 
@@ -263,6 +300,7 @@ pub fn verify(
         created_at_ms,
         identity_version: record.identity_version,
         keys,
+        keys_introduced_at_ms,
         head: HistoryHead {
             seq: last.seq,
             hash: last.hash.clone(),

@@ -7,6 +7,7 @@ use sqlx::{PgConnection, Postgres};
 
 use crate::error::StorageError;
 use crate::identity::Identities;
+use crate::personality::Personalities;
 use crate::system::Instances;
 
 /// Параметры подключения. Пароль передаётся отдельно и здесь не хранится.
@@ -168,6 +169,11 @@ impl Transaction {
     /// Репозиторий идентичности в рамках этой транзакции.
     pub fn identity(&mut self) -> Identities<'_> {
         Identities::new(self.connection())
+    }
+
+    /// Репозиторий личности в рамках этой транзакции.
+    pub fn personality(&mut self) -> Personalities<'_> {
+        Personalities::new(self.connection())
     }
 
     pub(crate) fn connection(&mut self) -> &mut PgConnection {

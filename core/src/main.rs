@@ -6,7 +6,8 @@
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
 //!
-//! `aurora identity …` — команды владельца для идентичности (`identity_admin`), а не запуск ядра.
+//! `aurora identity …` и `aurora personality …` — команды владельца для идентичности (`identity_admin`) и
+//! личности (`personality_admin`), а не запуск ядра.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -17,6 +18,8 @@ use aurora_core::config::{
 };
 use aurora_core::identity::{self, IdentityComponent};
 use aurora_core::identity_admin;
+use aurora_core::personality::{self, PersonalityComponent};
+use aurora_core::personality_admin;
 use aurora_core::secret;
 use aurora_core::security::audit;
 use aurora_core::storage::{self, StorageComponent, StorageSettings};
@@ -29,8 +32,10 @@ use tracing::{error, info};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.first().map(String::as_str) == Some("identity") {
-        return identity_command(&args[1..]);
+    match args.first().map(String::as_str) {
+        Some("identity") => return identity_command(&args[1..]),
+        Some("personality") => return personality_command(&args[1..]),
+        _ => {}
     }
     match run() {
         Ok(()) => ExitCode::SUCCESS,
@@ -90,14 +95,36 @@ fn run() -> Result<(), CoreError> {
 
 /// Команды владельца `aurora identity …` (`IDENTITY_V1.md` §11): JSON в stdout, ошибка в stderr.
 fn identity_command(args: &[String]) -> ExitCode {
-    let result = identity_admin::parse(args).and_then(|command| {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|e| identity_admin::CliError::Other(e.to_string()))?;
-        let env = |name: &str| std::env::var(name).ok();
-        runtime.block_on(identity_admin::execute(command, &env))
-    });
+    let result = identity_admin::parse(args)
+        .and_then(|command| block_on(|env| Box::pin(identity_admin::execute(command, env))));
+    print_result("aurora identity", result)
+}
+
+/// Команды владельца `aurora personality …` (`PERSONALITY_V1.md` §9).
+fn personality_command(args: &[String]) -> ExitCode {
+    let result = personality_admin::parse(args)
+        .and_then(|command| block_on(|env| Box::pin(personality_admin::execute(command, env))));
+    print_result("aurora personality", result)
+}
+
+type CliResult = Result<serde_json::Value, identity_admin::CliError>;
+
+/// Выполняет команду владельца в однопоточной среде с переменными окружения процесса.
+fn block_on(
+    command: impl for<'e> FnOnce(
+        &'e dyn Fn(&str) -> Option<String>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = CliResult> + 'e>>,
+) -> CliResult {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| identity_admin::CliError::Other(e.to_string()))?;
+    let env = |name: &str| std::env::var(name).ok();
+    runtime.block_on(command(&env))
+}
+
+/// Печатает результат команды владельца: JSON в stdout или ошибку в stderr с кодом выхода.
+fn print_result(name: &str, result: CliResult) -> ExitCode {
     match result {
         Ok(output) => {
             println!(
@@ -107,7 +134,7 @@ fn identity_command(args: &[String]) -> ExitCode {
             ExitCode::SUCCESS
         }
         Err(e) => {
-            eprintln!("aurora identity: {e}");
+            eprintln!("{name}: {e}");
             ExitCode::from(e.exit_code())
         }
     }
@@ -118,7 +145,7 @@ fn component_id(id: &'static str) -> aurora_core::ComponentId {
         .unwrap_or_else(|_| unreachable!("идентификатор-константа корректен"))
 }
 
-/// Добавляет компоненты хранения и идентичности, если база включена. Пароль и ключ Авроры — только из
+/// Добавляет компоненты хранения, идентичности и личности, если база включена. Пароль и ключ Авроры — только из
 /// секретов (`STORAGE_V1.md` §9, `IDENTITY_V1.md` §4).
 fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreError> {
     let node = std::env::var(admin::ENV_NODE).unwrap_or_else(|_| storage::DEFAULT_NODE.to_owned());
@@ -150,8 +177,15 @@ fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreE
                 source,
             }
         })?;
+    let personality =
+        PersonalityComponent::new(storage.handle()).map_err(|source| CoreError::Component {
+            component: component_id(personality::COMPONENT_ID),
+            operation: "create",
+            source,
+        })?;
     launcher.add(Box::new(storage))?;
-    launcher.add(Box::new(identity))
+    launcher.add(Box::new(identity))?;
+    launcher.add(Box::new(personality))
 }
 
 /// Открывает административный канал подписанных команд владельца.
