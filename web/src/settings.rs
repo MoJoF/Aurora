@@ -254,6 +254,72 @@ pub struct Config {
     pub core: CoreConfig,
     pub session: SessionConfig,
     pub database: DatabaseConfig,
+    /// Уведомления Web Push; секции нет — выключены.
+    #[serde(default)]
+    pub push: PushConfig,
+}
+
+/// Уведомления Web Push (`COMMUNICATION_V1.md` §9).
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// Срок хранения сообщения в службе доставки, секунды.
+    #[serde(default = "default_push_ttl")]
+    pub ttl_secs: u64,
+    /// Контакт отправителя для VAPID: `mailto:…` или `https://…`.
+    #[serde(default = "default_push_subject")]
+    pub subject: String,
+    /// Ожидание новых событий ядра при длинном опросе, секунды.
+    #[serde(default = "default_push_wait")]
+    pub poll_wait_secs: u64,
+    /// Не повторять важное событие одного вида чаще этого времени, секунды.
+    #[serde(default = "default_push_quiet")]
+    pub important_quiet_secs: u64,
+    /// Интервал проверки доступности ядра, секунды.
+    #[serde(default = "default_push_check")]
+    pub availability_check_secs: u64,
+    /// Сколько ядро может не отвечать, прежде чем сообщить «Аврора недоступна», секунды.
+    #[serde(default = "default_push_timeout")]
+    pub availability_timeout_secs: u64,
+    /// Разрешить адреса службы доставки без HTTPS — только для проверок (test/development).
+    #[serde(default)]
+    pub allow_http: bool,
+}
+
+impl Default for PushConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            ttl_secs: default_push_ttl(),
+            subject: default_push_subject(),
+            poll_wait_secs: default_push_wait(),
+            important_quiet_secs: default_push_quiet(),
+            availability_check_secs: default_push_check(),
+            availability_timeout_secs: default_push_timeout(),
+            allow_http: false,
+        }
+    }
+}
+
+const fn default_push_ttl() -> u64 {
+    600
+}
+fn default_push_subject() -> String {
+    "mailto:owner@example.org".to_owned()
+}
+const fn default_push_wait() -> u64 {
+    30
+}
+const fn default_push_quiet() -> u64 {
+    600
+}
+const fn default_push_check() -> u64 {
+    60
+}
+const fn default_push_timeout() -> u64 {
+    120
 }
 
 impl Config {
@@ -359,6 +425,31 @@ impl Config {
                         .into(),
                 );
             }
+        }
+        if self.push.ttl_secs > 86_400 {
+            return invalid("push.ttl_secs: не больше 86400".into());
+        }
+        if !(1..=30).contains(&self.push.poll_wait_secs) {
+            return invalid("push.poll_wait_secs: от 1 до 30".into());
+        }
+        if self.push.important_quiet_secs > 86_400 {
+            return invalid("push.important_quiet_secs: не больше 86400".into());
+        }
+        if !(1..=3_600).contains(&self.push.availability_check_secs) {
+            return invalid("push.availability_check_secs: от 1 до 3600".into());
+        }
+        if !(1..=3_600).contains(&self.push.availability_timeout_secs) {
+            return invalid("push.availability_timeout_secs: от 1 до 3600".into());
+        }
+        if !(self.push.subject.starts_with("mailto:") || self.push.subject.starts_with("https://"))
+        {
+            return invalid("push.subject: ожидается mailto:… или https://…".into());
+        }
+        if self.push.allow_http && self.environment.is_production_like() {
+            return invalid(
+                "push.allow_http: служба доставки без HTTPS допустима только в development/test"
+                    .into(),
+            );
         }
         self.check_origin("server.public_origin", &self.server.public_origin)?;
         for origin in &self.server.allowed_origins {

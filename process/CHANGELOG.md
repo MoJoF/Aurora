@@ -2,6 +2,22 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
+## 2026-12-13 — уведомления Web Push целиком (TASK-0090, ADR-0030)
+
+- **COMMUNICATION** — `web/src/push_worker.rs`: длинный опрос событий ядра, подписки из схемы `web`, отправка
+  с `ttl`, `authorization: vapid`, `content-encoding: aes128gcm`; номер последнего доставленного
+  (`web.delivery`), удаление подписки по `404`/`410`, объединение важных событий, проверка доступности ядра
+  («Аврора недоступна» / «снова доступна»).
+- **API/СТРАНИЦА** — `GET /api/v1/push`, `POST /api/v1/push/subscriptions`, `DELETE
+  /api/v1/push/subscriptions[/all]`; на странице — разрешение, подписка через `PushManager`, отключение на
+  устройстве и на всех, понятные ошибки.
+- **INFRASTRUCTURE** — секрет `vapid_key` в `docker-compose.prod.yml`, шаги создания ключей в
+  `deployment/README.md`, `[push]` в `configs/web/production.toml` и `development.toml`, ключ VAPID в
+  локальном запуске.
+- **TESTING** — `web-e2e.sh`: доставка через поддельную службу (VAPID, aes128gcm, TTL), удаление подписки с
+  `410`, номер доставленного, отсутствие повторов после перезапуска, уведомления о недоступности и возвращении
+  ядра; модульные тесты RFC-вектора, VAPID, доступности, разбора событий. 430 тестов рабочего пространства.
+
 ## 2026-12-13 — уведомления: шифрование Web Push и VAPID (TASK-0090, часть 1)
 
 - **SECURITY/COMMUNICATION** — `web/src/push.rs`: шифрование сообщений RFC 8291 (ECDH P-256, HKDF-SHA256,

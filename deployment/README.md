@@ -54,10 +54,22 @@ C="docker compose -f deployment/docker-compose.prod.yml"
    sudo chmod 440 deployment/secrets/channel_web_token
    ```
 
-   Ключ шифрования секрета TOTP создаётся после сборки образа (п. 5) командой
-   `docker run --rm -e AURORA_ENV=production -e AURORA_WEB_CONFIG_DIR=/etc/aurora/configs/web aurora:prod aurora-web keygen`
-   и сохраняется в `deployment/secrets/web_key` (`root:10001`, права 440). Потеря ключа — потеря TOTP,
-   помогает `web owner reset`.
+   Ключи адаптера создаются после сборки образа (п. 5) и один раз:
+
+   ```sh
+   docker run --rm -e AURORA_ENV=production -e AURORA_WEB_CONFIG_DIR=/etc/aurora/configs/web \
+     aurora:prod aurora-web keygen | sudo tee deployment/secrets/web_key >/dev/null
+   docker run --rm -e AURORA_ENV=production -e AURORA_WEB_CONFIG_DIR=/etc/aurora/configs/web \
+     aurora:prod aurora-web vapid keygen \
+     | python3 -c 'import json,sys; print(json.load(sys.stdin)["private_key"])' \
+     | sudo tee deployment/secrets/vapid_key >/dev/null
+   sudo chown root:10001 deployment/secrets/web_key deployment/secrets/vapid_key
+   sudo chmod 440 deployment/secrets/web_key deployment/secrets/vapid_key
+   ```
+
+   `web_key` шифрует секрет TOTP: при его замене вход не восстановить без `web owner reset`. `vapid_key`
+   подписывает уведомления: при его замене старые подписки устройств перестанут работать (нужна повторная
+   подписка на странице). Укажите свой контакт в `configs/web/production.toml` → `[push] subject`.
 
    Пароли ролей — не короче 16 печатных символов ASCII. Каталог `secrets/` в Git не попадает.
 4. **Ключ Авроры** (`IDENTITY_V1.md` §4). Им подписывается история идентичности; без него ядро не запустится:

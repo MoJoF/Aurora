@@ -296,6 +296,15 @@ timeout_secs = 380
 idle_days = 7
 max_days = 30
 
+[push]
+enabled = true
+subject = "mailto:owner@example.org"
+ttl_secs = 600
+poll_wait_secs = 30
+important_quiet_secs = 600
+availability_check_secs = 60
+availability_timeout_secs = 120
+
 [database]
 host = "127.0.0.1"
 port = $pgPort
@@ -306,6 +315,19 @@ connect_timeout_secs = 10
 statement_timeout_secs = 30
 "@
 Set-Content -Path (Join-Path $configsWeb "development.toml") -Value $webConfig -Encoding utf8
+
+# Ключ VAPID для уведомлений: создаётся один раз и нужен при каждом запуске (иначе подписки станут неверны).
+$vapidKey = Join-Path $secrets "vapid_key"
+if (-not (Test-Path $vapidKey)) {
+    $env:AURORA_ENV = "development"
+    $env:AURORA_WEB_CONFIG_DIR = $configsWeb
+    $generated = & "target\debug\aurora-web.exe" vapid keygen 2>$null | Out-String
+    if ($LASTEXITCODE -ne 0) { throw "ключ VAPID не создан" }
+    $parsed = $generated | ConvertFrom-Json
+    if (-not $parsed.private_key) { throw "ключ VAPID не разобран" }
+    $parsed.private_key | Set-Content -Path $vapidKey -NoNewline -Encoding ascii
+    Write-Host "создан ключ VAPID: $vapidKey"
+}
 
 # --- Идентичность и личность (один раз) ---------------------------------------------------------------------
 
@@ -319,6 +341,7 @@ $env:AURORA_CHANNEL_WEB_TOKEN_FILE = Join-Path $secrets "channel_token"
 $env:AURORA_WEB_CONFIG_DIR = $configsWeb
 $env:AURORA_WEB_DB_PASSWORD_FILE = Join-Path $secrets "db_web_password"
 $env:AURORA_WEB_KEY_FILE = Join-Path $secrets "web_key"
+$env:AURORA_WEB_VAPID_KEY_FILE = $vapidKey
 
 if (-not (Test-Path $identityKey)) {
     & "target\debug\aurora.exe" identity keygen $identityKey | Out-Null

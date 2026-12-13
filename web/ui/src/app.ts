@@ -55,6 +55,11 @@ const statusModels = $<HTMLUListElement>('status-models');
 const usageToday = $<HTMLTableElement>('usage-today');
 const usageMonth = $<HTMLTableElement>('usage-month');
 const statusError = $('status-error');
+const pushStateText = $('push-state');
+const pushEnable = $<HTMLButtonElement>('push-enable');
+const pushDisable = $<HTMLButtonElement>('push-disable');
+const pushDisableAll = $<HTMLButtonElement>('push-disable-all');
+const pushError = $('push-error');
 
 const installBanner = $('install-banner');
 const installButton = $<HTMLButtonElement>('install');
@@ -507,9 +512,138 @@ async function refreshStatus(): Promise<void> {
     const status = await api.status();
     renderStatus(status);
     renderActivity(status.activity);
+    await refreshPushState();
   } catch (error) {
     if (!handleAuthError(error)) {
       setText(statusError, `Состояние недоступно: ${describe(error)}`);
+    }
+  }
+}
+
+/** Ключ VAPID приходит в base64url; Push API ждёт байты. */
+function decodeBase64Url(text: string): ArrayBuffer {
+  const normalized = text.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, '=');
+  const binary = window.atob(padded);
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return buffer;
+}
+
+async function refreshPushState(): Promise<void> {
+  setText(pushError, null);
+  if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    setText(pushStateText, 'Уведомления не поддерживаются этим браузером.');
+    pushEnable.hidden = true;
+    pushDisable.hidden = true;
+    pushDisableAll.hidden = true;
+    return;
+  }
+  try {
+    const state = await api.pushState();
+    if (!state.enabled) {
+      setText(pushStateText, 'Уведомления на сервере выключены.');
+      pushEnable.hidden = true;
+      pushDisable.hidden = true;
+      pushDisableAll.hidden = true;
+      return;
+    }
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    const permission = Notification.permission;
+    setText(
+      pushStateText,
+      subscription === null
+        ? permission === 'denied'
+          ? 'Уведомления запрещены в настройках браузера.'
+          : 'Уведомления на этом устройстве выключены.'
+        : 'Уведомления на этом устройстве включены.',
+    );
+    pushEnable.hidden = subscription !== null || permission === 'denied';
+    pushDisable.hidden = subscription === null;
+    pushDisableAll.hidden = subscription === null;
+  } catch (error) {
+    if (!handleAuthError(error)) {
+      setText(pushStateText, 'Состояние уведомлений недоступно.');
+    }
+  }
+}
+
+async function enablePush(): Promise<void> {
+  setText(pushError, null);
+  try {
+    const state = await api.pushState();
+    if (!state.enabled || state.public_key === null) {
+      setText(pushError, 'Уведомления на сервере выключены.');
+      return;
+    }
+    const permission = await Notification.requestPermission();
+    if (permission !== 'granted') {
+      setText(pushError, 'Браузер не разрешил уведомления.');
+      await refreshPushState();
+      return;
+    }
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: decodeBase64Url(state.public_key),
+    });
+    const json = subscription.toJSON();
+    if (json.endpoint === undefined || json.keys?.p256dh === undefined || json.keys.auth === undefined) {
+      setText(pushError, 'Подписка браузера неполная.');
+      return;
+    }
+    await api.subscribePush({
+      endpoint: json.endpoint,
+      keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
+    });
+    toast('Уведомления включены');
+    await refreshPushState();
+  } catch (error) {
+    if (!handleAuthError(error)) {
+      setText(pushError, `Не удалось включить уведомления: ${describe(error)}`);
+    }
+  }
+}
+
+async function disablePush(): Promise<void> {
+  setText(pushError, null);
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription !== null) {
+      await api.unsubscribePush(subscription.endpoint).catch(() => undefined);
+      await subscription.unsubscribe();
+    }
+    toast('Уведомления отключены на этом устройстве');
+    await refreshPushState();
+  } catch (error) {
+    if (!handleAuthError(error)) {
+      setText(pushError, `Не удалось отключить: ${describe(error)}`);
+    }
+  }
+}
+
+async function disableAllPush(): Promise<void> {
+  if (!window.confirm('Отключить уведомления на всех устройствах?')) {
+    return;
+  }
+  setText(pushError, null);
+  try {
+    await api.unsubscribeAll();
+    const registration = await navigator.serviceWorker.ready;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription !== null) {
+      await subscription.unsubscribe();
+    }
+    toast('Уведомления отключены на всех устройствах');
+    await refreshPushState();
+  } catch (error) {
+    if (!handleAuthError(error)) {
+      setText(pushError, `Не удалось отключить: ${describe(error)}`);
     }
   }
 }
@@ -718,6 +852,15 @@ $('logout').addEventListener('click', () => {
 });
 $('logout-all').addEventListener('click', () => {
   void logoutAll();
+});
+pushEnable.addEventListener('click', () => {
+  void enablePush();
+});
+pushDisable.addEventListener('click', () => {
+  void disablePush();
+});
+pushDisableAll.addEventListener('click', () => {
+  void disableAllPush();
 });
 $('menu-toggle').addEventListener('click', () => {
   if (window.matchMedia('(max-width: 760px)').matches) {

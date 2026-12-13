@@ -8,7 +8,7 @@
 # Требования: Docker, bash, openssl, base32, od, curl. Сеть за пределами Docker и настоящий ключ модели не
 # нужны: модель — поддельный OpenAI-совместимый сервер во внутренней сети.
 set -euo pipefail
-contains() { local text; text=$(cat); grep -q -- "$1" <<<"$text"; }
+contains() { local text; text=$(cat); grep -qi -- "$1" <<<"$text"; }
 
 CORE_IMAGE=${1:?укажите образ ядра с адаптером}
 BACKUP_IMAGE=${2:?укажите образ резервирования (миграции и роли)}
@@ -18,6 +18,8 @@ CORE=aurora-web-e2e-core
 WEB=aurora-web-e2e-web
 CADDY=aurora-web-e2e-caddy
 MODEL=aurora-web-e2e-model
+PUSH_OK=aurora-web-e2e-push-ok
+PUSH_GONE=aurora-web-e2e-push-gone
 KEYS=aurora-web-e2e-keys
 CADDY_DATA=aurora-web-e2e-caddy-data
 DB=aurora
@@ -44,7 +46,7 @@ WORK=""
 cleanup() {
   # WEB_E2E_KEEP=1 оставляет контейнеры и файлы для разбора (не для CI).
   [ -z "${WEB_E2E_KEEP:-}" ] || return 0
-  docker rm -f -v "$CORE" "$WEB" "$CADDY" "$MODEL" "$PG" >/dev/null 2>&1 || true
+  docker rm -f -v "$CORE" "$WEB" "$CADDY" "$MODEL" "$PUSH_OK" "$PUSH_GONE" "$PG" >/dev/null 2>&1 || true
   docker volume rm "$CADDY_DATA" "$KEYS" >/dev/null 2>&1 || true
   docker network rm "$NET" >/dev/null 2>&1 || true
   [ -z "$WORK" ] || rm -rf "$WORK"
@@ -157,6 +159,16 @@ timeout_secs = 30
 [session]
 idle_days = 7
 max_days = 30
+[push]
+enabled = true
+subject = "mailto:owner@example.org"
+ttl_secs = 600
+poll_wait_secs = 1
+important_quiet_secs = 600
+availability_check_secs = 1
+availability_timeout_secs = 2
+# Служба доставки в проверке — без HTTPS (только test).
+allow_http = true
 [database]
 host = "$PG"
 port = 5432
@@ -183,6 +195,14 @@ start_model() {
   response=$'HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: '"${length// /}"$'\r\n\r\n'"$body"
   docker run -d --name "$MODEL" --network "$NET" -e RESPONSE="$response" alpine:3 \
     sh -c 'i=0; while true; do i=$((i+1)); printf "%s" "$RESPONSE" | nc -l -p 8080 > /tmp/request.$i; done' >/dev/null
+}
+
+# Поддельные службы доставки: одна принимает (201), другая отвергает подписку (410).
+start_push() {
+  local name=$1 alias=$2 status=$3 response
+  response=$'HTTP/1.1 '"$status"$'\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+  docker run -d --name "$name" --network "$NET" --network-alias "$alias" -e RESPONSE="$response" alpine:3 \
+    sh -c 'i=0; while true; do i=$((i+1)); printf "%s" "$RESPONSE" | nc -l -p 8081 > /tmp/request.$i; done' >/dev/null
 }
 
 # Команда ядра владельцем (идентичность, личность).
@@ -227,16 +247,24 @@ docker run --rm --network "$NET" --user root -v "$KEYS:/keys" --entrypoint /usr/
   -e AURORA_DB_APP_PASSWORD="$APP_PW" -e AURORA_BACKUP_DB_PASSWORD="$BACKUP_PW" \
   -e AURORA_WEB_DB_PASSWORD="$WEB_PW" -e AURORA_BACKUP_DIR=/keys \
   "$BACKUP_IMAGE" provision-roles >/dev/null
+# Проверкам нужна подписка на службу доставки без HTTPS: ограничение адреса снимается только в этой базе.
+docker exec "$PG" psql -X -q -U "$ADMIN_USER" -d "$DB" \
+  -c "ALTER TABLE web.push_subscriptions DROP CONSTRAINT push_endpoint_check;" >/dev/null
 docker run --rm --user 10001 -v "$KEYS:/keys" --entrypoint sh "$CORE_IMAGE" \
   -c '/usr/local/bin/aurora identity keygen /keys/identity_key >/dev/null'
 owner identity init --reason "web e2e" >/dev/null
 owner personality init --reason "web e2e" >/dev/null
 WEB_KEY=$(web_command keygen | tr -d '\r\n')
 [ -n "$WEB_KEY" ] || fail "ключ адаптера не создан"
+VAPID_JSON=$(web_command vapid keygen 2>/dev/null)
+VAPID_KEY=$(printf '%s' "$VAPID_JSON" | sed -n 's/.*"private_key":"\([^"]*\)".*/\1/p')
+[ -n "$VAPID_KEY" ] || fail "ключ VAPID не создан: $VAPID_JSON"
 OWNER_OUT=$(printf '%s\n%s\n' "$PASSWORD" "$PASSWORD" | web_command owner init 2>&1) || fail "owner init: $OWNER_OUT"
 SECRET=$(printf '%s' "$OWNER_OUT" | sed -n 's/.*secret=\([A-Z2-7][A-Z2-7]*\).*/\1/p' | head -1)
 [ -n "$SECRET" ] || fail "секрет TOTP не найден в выводе owner init: $OWNER_OUT"
 start_model
+start_push "$PUSH_OK" push-ok "201 Created"
+start_push "$PUSH_GONE" push-gone "410 Gone"
 
 # --- Запуск ядра, адаптера и caddy ---
 docker run -d --name "$CORE" --network "$NET" --user 10001 --entrypoint /usr/local/bin/aurora \
@@ -252,7 +280,7 @@ done
 docker run -d --name "$WEB" --network "$NET" --network-alias web --user 10001 --entrypoint /usr/local/bin/aurora-web \
   -e AURORA_ENV=test -e AURORA_WEB_CONFIG_DIR=/webcfg \
   -e AURORA_WEB_DB_PASSWORD="$WEB_PW" -e AURORA_WEB_KEY="$WEB_KEY" \
-  -e AURORA_CHANNEL_WEB_TOKEN="$CHANNEL_TOKEN" \
+  -e AURORA_WEB_VAPID_KEY="$VAPID_KEY" -e AURORA_CHANNEL_WEB_TOKEN="$CHANNEL_TOKEN" \
   -v "$(host_path "$WORK/webcfg"):/webcfg:ro" \
   "$CORE_IMAGE" serve >/dev/null
 docker run -d --name "$CADDY" --network "$NET" -p "127.0.0.1:$PORT:$PORT" \
@@ -331,6 +359,29 @@ echo "$STATUS_JSON" | contains '"state":"idle"' || fail "без работы А�
 echo "$STATUS_JSON" | contains '"title":"Аврора свободна"' || fail "заголовок деятельности не тот: $STATUS_JSON"
 pass "вход по паролю и TOTP: неверный код — 401, верный — 204 и защищённая cookie"
 
+# --- Подписка на уведомления и доставка через поддельные службы ---
+openssl ecparam -name prime256v1 -genkey -noout -out "$WORK_WIN/ua.pem" 2>/dev/null
+P256DH=$(openssl ec -in "$WORK_WIN/ua.pem" -pubout -outform DER 2>/dev/null | tail -c 65 \
+  | base64 -w0 | tr '+/' '-_' | tr -d '=')
+AUTH=$(openssl rand 16 | base64 -w0 | tr '+/' '-_' | tr -d '=')
+[ ${#P256DH} -ge 80 ] || fail "ключ подписки не создан"
+SUBSCRIBE_BODY="$WORK_WIN/subscription.json"
+subscribe() {
+  printf '{"endpoint":"%s","keys":{"p256dh":"%s","auth":"%s"}}' "$1" "$P256DH" "$AUTH" \
+    > "$WORK/subscription.json"
+  curl -sS --max-time 20 "${CURL_TLS[@]}" -o "$WORK_WIN/subscription.out" -w '%{http_code}' \
+    -H "Cookie: $COOKIE" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
+    --data-binary "@$SUBSCRIBE_BODY" "$ORIGIN/api/v1/push/subscriptions"
+}
+PUSH_STATE=$(curl -sS --max-time 20 "${CURL_TLS[@]}" -H "Cookie: $COOKIE" "$ORIGIN/api/v1/push")
+echo "$PUSH_STATE" | contains '"enabled":true' || fail "уведомления выключены: $PUSH_STATE"
+echo "$PUSH_STATE" | contains '"public_key"' || fail "нет ключа VAPID: $PUSH_STATE"
+code=$(subscribe "http://push-ok:8081/sub/ok")
+[ "$code" = "204" ] || fail "подписка ok: $code: $(cat "$WORK/subscription.out")"
+code=$(subscribe "http://push-gone:8081/sub/gone")
+[ "$code" = "204" ] || fail "подписка gone: $code: $(cat "$WORK/subscription.out")"
+[ "$(sql "SELECT count(*) FROM web.push_subscriptions")" = "2" ] || fail "подписки не записаны"
+
 # --- 4. Диалог, сообщение и ответ; чужой Origin отклоняется ---
 CREATED=$(curl -sS --max-time 20 "${CURL_TLS[@]}" -o "$WORK_WIN/conversation.json" -w '%{http_code}' \
   -H "Cookie: $COOKIE" -H "Origin: $ORIGIN" -H 'Content-Type: application/json' \
@@ -358,7 +409,29 @@ echo "$HISTORY" | contains "Web e2e reply" || fail "в истории нет о�
   || fail "в базе не два сообщения"
 pass "диалог, сообщение владельца и ответ Авроры сохранены; чужой Origin — 403"
 
+# --- Доставка уведомления и удаление отвергнутой подписки ---
+for _ in $(seq 1 40); do
+  pushed=$(docker exec "$PUSH_OK" sh -c 'ls /tmp/request.* 2>/dev/null | wc -l' | tr -d ' ')
+  [ "${pushed:-0}" -ge 1 ] && break
+  sleep 0.5
+done
+[ "${pushed:-0}" -ge 1 ] || fail "служба доставки не получила уведомление"
+request=$(docker exec "$PUSH_OK" cat /tmp/request.1)
+echo "$request" | contains "POST /sub/ok" || fail "нет запроса к службе доставки: $request"
+echo "$request" | contains "authorization: vapid t=" || fail "нет VAPID-подписи"
+echo "$request" | contains "content-encoding: aes128gcm" || fail "нет шифрования aes128gcm"
+echo "$request" | contains "ttl: 600" || fail "нет заголовка TTL"
+for _ in $(seq 1 20); do
+  gone=$(sql "SELECT count(*) FROM web.push_subscriptions WHERE endpoint LIKE '%gone%'")
+  [ "$gone" = "0" ] && break
+  sleep 0.5
+done
+[ "$gone" = "0" ] || fail "подписка, отвергнутая службой (410), не удалена"
+[ "$(sql "SELECT last_notification FROM web.delivery")" -gt 0 ] || fail "номер доставленного не сохранён"
+pass "уведомление доставлено службе (VAPID, aes128gcm); подписка с 410 удалена; номер доставленного сохранён"
+
 # --- 5. Перезапуск ядра и адаптера: та же сессия, тот же диалог, та же история ---
+delivered_before=$(sql "SELECT last_notification FROM web.delivery")
 docker restart "$CORE" "$WEB" >/dev/null
 for _ in $(seq 1 120); do
   code=$(curl -sS -o "$WORK_WIN/status.json" -w '%{http_code}' --max-time 5 "${CURL_TLS[@]}" "$ORIGIN/" 2>/dev/null || true)
@@ -371,11 +444,32 @@ echo "$LIST" | contains "$CONVERSATION" || fail "диалог пропал по�
 HISTORY=$(curl -sS --max-time 20 "${CURL_TLS[@]}" -H "Cookie: $COOKIE" \
   "$ORIGIN/api/v1/conversations/$CONVERSATION/messages")
 echo "$HISTORY" | contains "Web e2e reply" || fail "история пропала после перезапуска"
-pass "после перезапуска ядра и адаптера сессия, диалог и история сохраняются"
+[ "$(sql "SELECT last_notification FROM web.delivery")" = "$delivered_before" ] \
+  || fail "номер доставленного уведомления изменился без новых событий"
+pass "после перезапуска ядра и адаптера сессия, диалог и история сохраняются; доставленные уведомления не повторяются"
 
 # --- 6. Выход и завершение сессии ---
 expect_status 204 -X DELETE -H "Cookie: $COOKIE" -H "Origin: $ORIGIN" "$ORIGIN/api/v1/session"
 expect_status 401 -H "Cookie: $COOKIE" "$ORIGIN/api/v1/session"
 pass "выход завершает сессию"
+
+# --- 7. «Аврора недоступна» и «снова доступна» ---
+push_count() { docker exec "$PUSH_OK" sh -c 'ls /tmp/request.* 2>/dev/null | wc -l' | tr -d ' '; }
+before=$(push_count)
+docker stop "$CORE" >/dev/null
+for _ in $(seq 1 30); do
+  down=$(push_count)
+  [ "${down:-0}" -gt "${before:-0}" ] && break
+  sleep 1
+done
+[ "${down:-0}" -gt "${before:-0}" ] || fail "уведомление о недоступности ядра не отправлено"
+docker start "$CORE" >/dev/null
+for _ in $(seq 1 30); do
+  back=$(push_count)
+  [ "${back:-0}" -gt "${down:-0}" ] && break
+  sleep 1
+done
+[ "${back:-0}" -gt "${down:-0}" ] || fail "уведомление о возвращении ядра не отправлено"
+pass "уведомления о недоступности и возвращении ядра отправлены"
 
 echo "все проверки веб-чата пройдены"

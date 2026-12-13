@@ -58,6 +58,17 @@ export interface Status {
   };
 }
 
+/** Состояние уведомлений и ключ VAPID. */
+export interface PushState {
+  enabled: boolean;
+  public_key: string | null;
+}
+
+export interface PushSubscriptionKeys {
+  endpoint: string;
+  keys: { p256dh: string; auth: string };
+}
+
 export interface SessionInfo {
   authenticated: boolean;
   /** "password" — вход владельца включён; "none" — локальная разработка без входа (ADR-0027). */
@@ -174,5 +185,17 @@ export const api = {
   },
   status(): Promise<Status> {
     return request<Status>('GET', '/api/v1/status');
+  },
+  pushState(): Promise<PushState> {
+    return request<PushState>('GET', '/api/v1/push');
+  },
+  subscribePush(subscription: PushSubscriptionKeys): Promise<void> {
+    return request<void>('POST', '/api/v1/push/subscriptions', subscription);
+  },
+  unsubscribePush(endpoint: string): Promise<void> {
+    return request<void>('DELETE', '/api/v1/push/subscriptions', { endpoint });
+  },
+  unsubscribeAll(): Promise<void> {
+    return request<void>('DELETE', '/api/v1/push/subscriptions/all');
   },
 };

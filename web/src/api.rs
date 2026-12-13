@@ -6,6 +6,7 @@
 
 use std::sync::Arc;
 
+use aurora_storage::StorageError;
 use axum::body::Bytes;
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, RawQuery, Request, State};
@@ -13,8 +14,9 @@ use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, patch};
+use axum::routing::{delete, get, patch, post};
 use axum::{Json, Router};
+use base64::Engine as _;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::{error, warn};
@@ -23,6 +25,7 @@ use uuid::Uuid;
 use crate::auth::{Accounts, LoginError, SessionInfo};
 use crate::cookie;
 use crate::core_client::{CoreApi, CoreResponse};
+use crate::push_worker::PushService;
 use crate::settings::{AuthMode, Config};
 use crate::static_ui::Ui;
 use crate::time::{format_utc, now_ms};
@@ -32,6 +35,7 @@ use crate::time::{format_utc, now_ms};
 pub struct AppState {
     pub accounts: Arc<Accounts>,
     pub core: Arc<dyn CoreApi>,
+    pub push: Option<Arc<PushService>>,
     pub config: Arc<Config>,
     pub ui: Option<Arc<Ui>>,
 }
@@ -89,6 +93,21 @@ fn unavailable() -> Response {
         "Аврора недоступна",
         json!({ "reason": "core" }),
     )
+}
+
+fn storage_error(error: &StorageError) -> Response {
+    match error {
+        StorageError::Validation(reason) => fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "VALIDATION_ERROR",
+            reason,
+            Value::Null,
+        ),
+        other => {
+            error!(%other, "уведомления: ошибка хранения");
+            unavailable()
+        }
+    }
 }
 
 impl FromRequestParts<AppState> for Session {
@@ -420,6 +439,149 @@ fn parse_id(text: &str) -> Option<Uuid> {
     text.parse().ok()
 }
 
+// ------------------------------------------------------------------------------------------------------------
+// Уведомления Web Push
+// ------------------------------------------------------------------------------------------------------------
+
+/// Ключи подписки браузера (base64url).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PushKeys {
+    p256dh: String,
+    auth: String,
+}
+
+/// Новая подписка устройства.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubscriptionBody {
+    endpoint: String,
+    keys: PushKeys,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EndpointBody {
+    endpoint: String,
+}
+
+fn decode_url_base64(text: &str) -> Option<Vec<u8>> {
+    let trimmed = text.trim_end_matches('=');
+    base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(trimmed.as_bytes())
+        .ok()
+}
+
+/// `GET /api/v1/push` — включены ли уведомления и открытый ключ VAPID.
+async fn push_state(State(state): State<AppState>, _session: Session) -> Response {
+    match &state.push {
+        Some(push) => ok(
+            StatusCode::OK,
+            json!({ "enabled": true, "public_key": push.public_key() }),
+        ),
+        None => ok(
+            StatusCode::OK,
+            json!({ "enabled": false, "public_key": null }),
+        ),
+    }
+}
+
+/// `POST /api/v1/push/subscriptions` — подписка этого устройства.
+async fn subscribe_push(
+    State(state): State<AppState>,
+    _session: Session,
+    headers: HeaderMap,
+    body: Result<Json<SubscriptionBody>, JsonRejection>,
+) -> Response {
+    let Some(push) = &state.push else {
+        return fail(
+            StatusCode::CONFLICT,
+            "RESOURCE_CONFLICT",
+            "уведомления выключены в конфигурации адаптера",
+            Value::Null,
+        );
+    };
+    let Ok(Json(body)) = body else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "ожидается JSON: {\"endpoint\": …, \"keys\": {\"p256dh\": …, \"auth\": …}}",
+            Value::Null,
+        );
+    };
+    let (Some(p256dh), Some(auth)) = (
+        decode_url_base64(&body.keys.p256dh),
+        decode_url_base64(&body.keys.auth),
+    ) else {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "VALIDATION_ERROR",
+            "ключи подписки: ожидается base64url",
+            Value::Null,
+        );
+    };
+    if p256dh.len() != crate::push::P256DH_LEN || auth.len() != crate::push::AUTH_LEN {
+        return fail(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "VALIDATION_ERROR",
+            "ключи подписки неверной длины (65 и 16 байт)",
+            Value::Null,
+        );
+    }
+    let user_agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|value| value.to_str().ok());
+    match push
+        .add_subscription(&body.endpoint, p256dh, auth, user_agent)
+        .await
+    {
+        Ok(()) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            no_store(&mut response);
+            response
+        }
+        Err(error) => storage_error(&error),
+    }
+}
+
+/// `DELETE /api/v1/push/subscriptions` — отключить это устройство.
+async fn unsubscribe_push(
+    State(state): State<AppState>,
+    _session: Session,
+    body: Result<Json<EndpointBody>, JsonRejection>,
+) -> Response {
+    let Some(push) = &state.push else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    let Ok(Json(body)) = body else {
+        return fail(
+            StatusCode::BAD_REQUEST,
+            "VALIDATION_ERROR",
+            "ожидается JSON: {\"endpoint\": …}",
+            Value::Null,
+        );
+    };
+    match push.remove_subscription(&body.endpoint).await {
+        Ok(_) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => storage_error(&error),
+    }
+}
+
+/// `DELETE /api/v1/push/subscriptions/all` — отключить все устройства.
+async fn unsubscribe_all(State(state): State<AppState>, _session: Session) -> Response {
+    let Some(push) = &state.push else {
+        return StatusCode::NO_CONTENT.into_response();
+    };
+    match push.remove_all().await {
+        Ok(_) => {
+            let mut response = StatusCode::NO_CONTENT.into_response();
+            no_store(&mut response);
+            response
+        }
+        Err(error) => storage_error(&error),
+    }
+}
+
 fn path_with_query(path: &str, query: &RawQuery) -> String {
     match query.0.as_deref().filter(|value| !value.is_empty()) {
         Some(query) => format!("{path}?{query}"),
@@ -606,6 +768,12 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/v1/sessions", delete(revoke_all))
         .route("/api/v1/status", get(status))
+        .route("/api/v1/push", get(push_state))
+        .route(
+            "/api/v1/push/subscriptions",
+            post(subscribe_push).delete(unsubscribe_push),
+        )
+        .route("/api/v1/push/subscriptions/all", delete(unsubscribe_all))
         .route(
             "/api/v1/conversations",
             get(list_conversations).post(create_conversation),

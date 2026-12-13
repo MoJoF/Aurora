@@ -130,6 +130,7 @@ async fn test_app_with(core: Arc<FakeCore>, config: Config) -> Option<TestApp> {
     let state = AppState {
         accounts,
         core: core.clone(),
+        push: None,
         config: Arc::new(config),
         ui: Some(Arc::new(Ui::new(ui_dir))),
     };

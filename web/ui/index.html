@@ -80,6 +80,14 @@
         <h2>Устройства</h2>
         <p class="muted">«Выйти на всех устройствах» завершает все сессии, кроме этой, — вход понадобится заново.</p>
         <button id="logout-all" type="button" class="danger">Выйти на всех устройствах</button>
+        <h2>Уведомления</h2>
+        <p id="push-state" class="muted">—</p>
+        <div class="row-actions">
+          <button id="push-enable" type="button">Включить на этом устройстве</button>
+          <button id="push-disable" type="button">Отключить на этом устройстве</button>
+          <button id="push-disable-all" type="button">Отключить на всех</button>
+        </div>
+        <p id="push-error" class="error" role="alert" hidden></p>
         <p id="status-error" class="error" role="alert" hidden></p>
       </div>
     </section>

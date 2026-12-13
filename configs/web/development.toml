@@ -26,6 +26,16 @@ timeout_secs = 380
 idle_days = 7
 max_days = 30
 
+[push]
+# Локально уведомления включены: подписка браузера на localhost работает, служба доставки — обычная.
+enabled = true
+subject = "mailto:owner@example.org"
+ttl_secs = 600
+poll_wait_secs = 30
+important_quiet_secs = 600
+availability_check_secs = 60
+availability_timeout_secs = 120
+
 [database]
 # Локальный PostgreSQL: deployment/docker-compose.dev.yml.
 host = "127.0.0.1"

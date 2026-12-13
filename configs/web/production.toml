@@ -31,6 +31,21 @@ timeout_secs = 380
 idle_days = 7
 max_days = 30
 
+[push]
+# Уведомления Web Push (§9): события ядра забирает адаптер и отправляет на подписки устройств.
+enabled = true
+# Контакт отправителя для VAPID: владелец указывает свой адрес.
+subject = "mailto:owner@example.org"
+# Срок хранения сообщения в службе доставки, секунды.
+ttl_secs = 600
+# Длинный опрос событий ядра, секунды (не больше 30).
+poll_wait_secs = 30
+# Важное событие одного вида — не чаще раза в 10 минут.
+important_quiet_secs = 600
+# «Аврора недоступна» — если ядро молчит дольше 2 минут.
+availability_check_secs = 60
+availability_timeout_secs = 120
+
 [database]
 # PostgreSQL (STORAGE_V1.md). Роль адаптера — только схема web; других ролей конфигурация не допускает.
 host = "postgres"

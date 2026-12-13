@@ -79,7 +79,8 @@ TOTP: `scripts\web-dev.ps1 -Auth password` (при первом запуске �
 - `AURORA_ENV` — окружение (`development`, `test`, `staging`, `production`);
 - `AURORA_WEB_CONFIG_DIR` — каталог конфигурации (по умолчанию `configs/web`);
 - секреты `<ИМЯ>` или `<ИМЯ>_FILE`: `AURORA_CHANNEL_WEB_TOKEN`, `AURORA_WEB_KEY`, `AURORA_WEB_DB_PASSWORD`
-  (`aurora-secret`: файл или переменная, не оба сразу; файл — права 400/440/600/640).
+  и `AURORA_WEB_VAPID_KEY` (`aurora-secret`: файл или переменная, не оба сразу; файл — права
+  400/440/600/640).
 
 ## Проверки
 

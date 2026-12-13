@@ -73,6 +73,7 @@ services:
       AURORA_WEB_PUBLIC_ORIGIN: "https://${AURORA_WEB_DOMAIN:?AURORA_WEB_DOMAIN должен быть задан}"
       AURORA_WEB_DB_PASSWORD_FILE: /run/secrets/db_web_password
       AURORA_WEB_KEY_FILE: /run/secrets/web_key
+      AURORA_WEB_VAPID_KEY_FILE: /run/secrets/vapid_key
       AURORA_CHANNEL_WEB_TOKEN_FILE: /run/secrets/channel_web_token
     volumes:
       - ./secrets:/run/secrets:ro

@@ -22,6 +22,7 @@ pub mod core_client;
 pub mod error;
 pub mod password;
 pub mod push;
+pub mod push_worker;
 pub mod secretbox;
 pub mod server;
 pub mod settings;
