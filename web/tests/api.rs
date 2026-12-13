@@ -102,17 +102,21 @@ fn current_code(secret: &[u8]) -> String {
 }
 
 async fn test_app(core: Arc<FakeCore>) -> Option<TestApp> {
+    let config = Config::parse(
+        include_str!("../../configs/web/test.toml"),
+        Environment::Test,
+    )
+    .expect("конфигурация");
+    test_app_with(core, config).await
+}
+
+async fn test_app_with(core: Arc<FakeCore>, config: Config) -> Option<TestApp> {
     let db = TestDatabase::migrated().await?;
     let web = db.connect_as(Role::Web).await;
     let key = SecretBox::from_secret(&Secret::new(SecretBox::random_key().expect("ключ")))
         .expect("ключ шифрования");
     let accounts = Arc::new(Accounts::new(web, key, policy()));
     let setup = accounts.setup(PASSWORD, false).await.expect("настройка");
-    let config = Config::parse(
-        include_str!("../../configs/web/test.toml"),
-        Environment::Test,
-    )
-    .expect("конфигурация");
     // Свой каталог на каждую проверку: параллельная запись одного index.html давала бы пустое тело.
     let ui_dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
         .join("ui")
@@ -443,6 +447,54 @@ async fn session_status_reports_expiry() {
     assert!(expires.ends_with('Z') && expires.contains('T'), "{expires}");
     // Срок ещё не наступил: строки одного формата сравниваются по порядку.
     assert!(expires >= format_utc(now_ms()).as_str(), "{expires}");
+
+    app.db.drop_database().await;
+}
+
+#[tokio::test]
+async fn no_auth_mode_is_local_and_keeps_csrf_protection() {
+    let config = Config::parse(
+        include_str!("../../configs/web/development.toml"),
+        Environment::Development,
+    )
+    .expect("конфигурация разработки");
+    let Some(app) = test_app_with(FakeCore::answer(StatusCode::OK, "{\"data\":[]}"), config).await
+    else {
+        return;
+    };
+
+    // Сессия не нужна: запрос считается запросом владельца.
+    let (status, _, _) = call(&app.router, get(CONVERSATIONS)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(app.core.requests().len(), 1);
+
+    // Страница узнаёт режим.
+    let (status, _, body) = call(&app.router, get("/api/v1/session")).await;
+    assert_eq!(status, StatusCode::OK);
+    let value: Value = serde_json::from_slice(&body).expect("JSON");
+    assert_eq!(value["data"]["mode"], "none");
+
+    // Вход отключён.
+    let login = Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/session")
+        .header(header::ORIGIN, "http://127.0.0.1:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .expect("запрос");
+    let (status, _, body) = call(&app.router, login).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(error_code(&body), "RESOURCE_CONFLICT");
+
+    // Защита изменяющих запросов остаётся: без Origin — отказ.
+    let post = Request::builder()
+        .method(Method::POST)
+        .uri(CONVERSATIONS)
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .expect("запрос");
+    let (status, _, _) = call(&app.router, post).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
 
     app.db.drop_database().await;
 }

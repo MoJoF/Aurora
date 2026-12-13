@@ -149,6 +149,9 @@ pub struct LoggingConfig {
 pub struct ServerConfig {
     /// Адрес, на котором слушает адаптер (за `caddy` — внутренний).
     pub listen: SocketAddr,
+    /// Вход владельца: пароль и TOTP (по умолчанию) или без входа — только локальная разработка (ADR-0027).
+    #[serde(default)]
+    pub auth: AuthMode,
     /// Внешний адрес страницы: проверка `Origin` и адрес cookie.
     pub public_origin: String,
     /// Каталог со страницей (HTML, скрипты, значки); не задан — только API.
@@ -156,6 +159,17 @@ pub struct ServerConfig {
     pub ui_dir: Option<PathBuf>,
     /// Наибольший размер тела запроса к публичному API.
     pub body_limit_bytes: u64,
+}
+
+/// Режим входа владельца (`COMMUNICATION_V1.md` §7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AuthMode {
+    /// Пароль и одноразовый код — рабочий режим.
+    #[default]
+    Password,
+    /// Без входа: разрешено только в development/test и только на адресе loopback (ADR-0027).
+    None,
 }
 
 /// Внутренний API ядра.
@@ -314,6 +328,20 @@ impl Config {
         {
             return invalid("server.ui_dir: пустой путь".into());
         }
+        if self.server.auth == AuthMode::None {
+            if self.environment.is_production_like() {
+                return invalid(format!(
+                    "server.auth = \"none\": недопустимо в {} — вход без пароля только для локальной разработки (ADR-0027)",
+                    self.environment.as_str()
+                ));
+            }
+            if !self.server.listen.ip().is_loopback() {
+                return invalid(
+                    "server.auth = \"none\": только адрес loopback (127.0.0.1 или ::1): вход без пароля нельзя открывать в сеть (ADR-0027)"
+                        .into(),
+                );
+            }
+        }
         self.check_origin("server.public_origin", &self.server.public_origin)?;
         self.check_url("core.url", &self.core.url)?;
         if !DB_CONNECTIONS_RANGE.contains(&self.database.max_connections) {
@@ -459,5 +487,35 @@ mod tests {
         assert!(config.validate().is_ok());
         config.server.public_origin = "http://127.0.0.1:8080".into();
         assert!(config.validate().is_ok());
+    }
+
+    #[test]
+    fn no_auth_only_for_local_development() {
+        // В development на loopback вход без пароля разрешён (ADR-0027).
+        let development =
+            Config::parse(DEVELOPMENT, Environment::Development).expect("development");
+        assert_eq!(development.server.auth, AuthMode::None);
+        assert!(development.validate().is_ok());
+
+        // Но не в сеть…
+        let mut exposed =
+            Config::parse(DEVELOPMENT, Environment::Development).expect("development");
+        exposed.server.listen = "0.0.0.0:8080".parse().expect("адрес");
+        assert!(exposed.validate().is_err());
+
+        // …и не в рабочие окружения.
+        let mut production =
+            Config::parse(PRODUCTION, Environment::Production).expect("production");
+        production.server.auth = AuthMode::None;
+        assert!(production.validate().is_err());
+
+        // Рабочий режим по умолчанию — пароль и TOTP.
+        assert_eq!(
+            Config::parse(PRODUCTION, Environment::Production)
+                .expect("production")
+                .server
+                .auth,
+            AuthMode::Password
+        );
     }
 }

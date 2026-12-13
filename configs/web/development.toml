@@ -7,6 +7,8 @@ format = "pretty"
 
 [server]
 listen = "127.0.0.1:8080"
+# Разработка: вход без пароля разрешён только на loopback (ADR-0027). В staging/production — только password.
+auth = "none"
 # Разработка идёт по открытому HTTP на localhost; в production только HTTPS.
 public_origin = "http://127.0.0.1:8080"
 # Каталог страницы из репозитория (TASK-0087); можно не задавать — останется только API.

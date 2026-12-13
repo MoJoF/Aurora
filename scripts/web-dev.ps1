@@ -13,8 +13,9 @@
 # `aurora-web owner init` (скрипт запустит её, если вход ещё не настроен).
 
 param(
-    # Пропустить интерактивную настройку входа владельца (для автоматических проверок).
-    [switch]$SkipOwnerInit
+    # Вход владельца: "none" — без пароля (только этот компьютер, ADR-0027); "password" — пароль и TOTP.
+    [ValidateSet("none", "password")]
+    [string]$Auth = "none"
 )
 
 $ErrorActionPreference = "Stop"
@@ -266,6 +267,7 @@ format = "pretty"
 
 [server]
 listen = "127.0.0.1:8080"
+auth = "$Auth"
 public_origin = "http://127.0.0.1:8080"
 ui_dir = "web/ui/dist"
 body_limit_bytes = 65536
@@ -321,11 +323,15 @@ if ((Invoke-NativeQuiet { & "target\debug\aurora.exe" personality show }) -ne 0)
 # --- Вход владельца (один раз) ------------------------------------------------------------------------------
 
 $owners = Get-NativeOutput { docker exec $pgName psql -U $dbAdminUser -d $dbName -tAc "SELECT count(*) FROM web.owner" }
-if ([int]$owners -eq 0 -and -not $SkipOwnerInit) {
+if ($Auth -eq "password" -and [int]$owners -eq 0) {
     Write-Step "Настройка входа владельца"
     Write-Host "Придумайте пароль (не короче 12 символов) и отсканируйте QR-код приложением-аутентификатором."
     & "target\debug\aurora-web.exe" owner init
     if ($LASTEXITCODE -ne 0) { throw "вход владельца не настроен" }
+}
+if ($Auth -eq "none") {
+    Write-Step "Режим разработки"
+    Write-Host "Вход без пароля: адаптер слушает только 127.0.0.1 (ADR-0027). Перед развёртыванием вход включается."
 }
 
 # --- Запуск -------------------------------------------------------------------------------------------------
@@ -358,7 +364,11 @@ if ($webStatus -eq "000") {
 
 Write-Host ""
 Write-Host "Аврора запущена: $webUrl" -ForegroundColor Green
-Write-Host "Вход — пароль и код из приложения-аутентификатора."
+if ($Auth -eq "password") {
+    Write-Host "Вход — пароль и код из приложения-аутентификатора."
+} else {
+    Write-Host "Вход отключён (локальная разработка): чат открывается сразу."
+}
 Write-Host "Журналы: data/dev/logs/ (core.log, adapter.log). Ctrl+C — остановить."
 Write-Host ""
 

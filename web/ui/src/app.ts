@@ -58,6 +58,7 @@ const toastBox = $('toast');
 
 let currentConversationId: string | null = null;
 let sending = false;
+let authMode: 'password' | 'none' = 'password';
 let toastTimer: number | undefined;
 let deferredInstall: Event & { prompt?: () => Promise<void> } | null = null;
 
@@ -672,7 +673,13 @@ async function boot(): Promise<void> {
   registerServiceWorker();
   setupInstall();
   try {
-    await api.session();
+    const session = await api.session();
+    authMode = session.mode;
+    if (authMode === 'none') {
+      // Локальная разработка: входа нет, кнопки выхода не нужны (ADR-0027).
+      $('logout').hidden = true;
+      $('logout-all').hidden = true;
+    }
     await openChat();
   } catch (error) {
     if (error instanceof ApiError && error.isUnauthorized) {

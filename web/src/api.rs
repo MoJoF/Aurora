@@ -23,7 +23,7 @@ use uuid::Uuid;
 use crate::auth::{Accounts, LoginError, SessionInfo};
 use crate::cookie;
 use crate::core_client::{CoreApi, CoreResponse};
-use crate::settings::Config;
+use crate::settings::{AuthMode, Config};
 use crate::static_ui::Ui;
 use crate::time::{format_utc, now_ms};
 
@@ -38,7 +38,8 @@ pub struct AppState {
 
 /// Действующая сессия владельца (извлекается из cookie).
 pub struct Session {
-    pub info: SessionInfo,
+    /// `None` — вход отключён (локальная разработка, ADR-0027): запрос считается запросом владельца.
+    pub info: Option<SessionInfo>,
 }
 
 /// Ответ в формате `API_SPECIFICATION.md` §7.
@@ -97,6 +98,9 @@ impl FromRequestParts<AppState> for Session {
         parts: &mut Parts,
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
+        if state.config.server.auth == AuthMode::None {
+            return Ok(Self { info: None });
+        }
         let token = parts
             .headers
             .get(header::COOKIE)
@@ -104,7 +108,7 @@ impl FromRequestParts<AppState> for Session {
             .and_then(cookie::token_from_cookie)
             .ok_or_else(unauthorized)?;
         match state.accounts.session(&token, now_ms()).await {
-            Ok(Some(info)) => Ok(Self { info }),
+            Ok(Some(info)) => Ok(Self { info: Some(info) }),
             Ok(None) => Err(unauthorized()),
             Err(error) => {
                 error!(%error, "проверка сессии: ошибка хранения");
@@ -131,6 +135,14 @@ async fn login(
     headers: HeaderMap,
     body: Result<Json<LoginBody>, JsonRejection>,
 ) -> Response {
+    if state.config.server.auth == AuthMode::None {
+        return fail(
+            StatusCode::CONFLICT,
+            "RESOURCE_CONFLICT",
+            "вход отключён: адаптер запущен в режиме без пароля (локальная разработка)",
+            Value::Null,
+        );
+    }
     let Ok(Json(body)) = body else {
         return fail(
             StatusCode::BAD_REQUEST,
@@ -199,20 +211,35 @@ async fn login(
 }
 
 /// `GET /api/v1/session` — действующая сессия.
-async fn session_status(session: Session) -> Response {
-    ok(
-        StatusCode::OK,
-        json!({
-            "authenticated": true,
-            "created_at": format_utc(session.info.created_at_ms),
-            "last_seen_at": format_utc(session.info.last_seen_at_ms),
-            "expires_at": format_utc(session.info.expires_at_ms),
-        }),
-    )
+async fn session_status(State(state): State<AppState>, session: Session) -> Response {
+    if state.config.server.auth == AuthMode::None {
+        return ok(
+            StatusCode::OK,
+            json!({ "authenticated": true, "mode": "none" }),
+        );
+    }
+    match session.info {
+        Some(info) => ok(
+            StatusCode::OK,
+            json!({
+                "authenticated": true,
+                "mode": "password",
+                "created_at": format_utc(info.created_at_ms),
+                "last_seen_at": format_utc(info.last_seen_at_ms),
+                "expires_at": format_utc(info.expires_at_ms),
+            }),
+        ),
+        None => unauthorized(),
+    }
 }
 
 /// `DELETE /api/v1/session` — выход; сессия завершается сразу, cookie удаляется даже без действующей сессии.
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if state.config.server.auth == AuthMode::None {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        no_store(&mut response);
+        return response;
+    }
     let token = headers
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -243,6 +270,11 @@ async fn revoke_all(
     headers: HeaderMap,
     _session: Session,
 ) -> Response {
+    if state.config.server.auth == AuthMode::None {
+        let mut response = StatusCode::NO_CONTENT.into_response();
+        no_store(&mut response);
+        return response;
+    }
     match state
         .accounts
         .revoke_all(client_address(&headers).as_deref())

@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use aurora_storage::Database;
 use tokio::net::TcpListener;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::api::{self, AppState};
 use crate::auth::{Accounts, SessionPolicy};
@@ -50,6 +50,11 @@ pub async fn serve(config: &Config, env: impl Fn(&str) -> Option<String>) -> Res
             .clone()
             .map(|dir| Arc::new(Ui::new(dir))),
     };
+    if config.server.auth == crate::settings::AuthMode::None {
+        warn!(
+            "вход владельца отключён (server.auth = \"none\"): только локальная разработка, ADR-0027"
+        );
+    }
     let app = api::router(state);
     let listener = TcpListener::bind(config.server.listen)
         .await

@@ -51,9 +51,11 @@ export interface Status {
 
 export interface SessionInfo {
   authenticated: boolean;
-  created_at: string;
-  last_seen_at: string;
-  expires_at: string;
+  /** "password" — вход владельца включён; "none" — локальная разработка без входа (ADR-0027). */
+  mode: 'password' | 'none';
+  created_at?: string;
+  last_seen_at?: string;
+  expires_at?: string;
 }
 
 /** Ошибка API с кодом из `API_SPECIFICATION.md` §8. */
