@@ -696,6 +696,11 @@ DELETE /api/v1/conversations/{id}
 
 Удаление диалога не должно автоматически означать удаление всех связанных долговременных воспоминаний. Для этого применяются отдельные правила памяти и приватности.
 
+**Первая версия (PHASE-10, `COMMUNICATION_V1.md` §8).** Реализованы `GET/POST /api/v1/conversations`,
+`PATCH/DELETE /api/v1/conversations/{id}`, `GET/POST /api/v1/conversations/{id}/messages`,
+`GET/DELETE /api/v1/session`, `GET /api/v1/status`; потоковых ответов, вложений и `GET` одного диалога пока
+нет (TBD — `COMMUNICATION_V1.md` §14).
+
 ### 11.3. Memory API
 
 Предоставляет разрешённые операции с памятью.
@@ -833,6 +838,20 @@ POST   /api/v1/notifications
 POST   /api/v1/notifications/{id}/read
 DELETE /api/v1/notifications/{id}
 ```
+
+**Первая версия (PHASE-10, `COMMUNICATION_V1.md` §9).** Уведомления доставляются сразу на устройства (Web
+Push); списка уведомлений и отметки «прочитано» пока нет. Реализованы подписки устройства:
+
+```text
+GET    /api/v1/push
+POST   /api/v1/push/subscriptions
+DELETE /api/v1/push/subscriptions
+DELETE /api/v1/push/subscriptions/all
+```
+
+`GET /api/v1/push` возвращает `enabled` и открытый ключ VAPID; подписка принимает `endpoint` и ключи
+`p256dh`/`auth` в base64url; отключение удаляет подписку устройства или все подписки. Доставка — из адаптера,
+ядро в интернет не выходит.
 
 ### 11.14. Settings API
 
