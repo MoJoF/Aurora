@@ -89,6 +89,22 @@ pub fn keygen() -> Result<(), OpError> {
     Ok(())
 }
 
+/// `aurora-web vapid keygen` — новый ключ VAPID для уведомлений.
+///
+/// `private_key` сохраняется в секрет `AURORA_WEB_VAPID_KEY_FILE` (права 600); `public_key` — открытая часть,
+/// её страница получает через API. Значение показывается один раз.
+///
+/// # Errors
+/// [`OpError::Internal`] — генератор случайных чисел недоступен.
+pub fn vapid_keygen() -> Result<(), OpError> {
+    let (private, public) = crate::push::keygen().map_err(|e| OpError::Internal(e.to_string()))?;
+    println!(
+        "{}",
+        serde_json::json!({ "private_key": private, "public_key": public })
+    );
+    Ok(())
+}
+
 /// Подключение к базе от роли `aurora_web`.
 async fn open_db(
     config: &Config,

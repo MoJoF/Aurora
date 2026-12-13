@@ -24,14 +24,18 @@ use aurora_web::settings::{
     Config, DEFAULT_CONFIG_DIR, ENV_CONFIG_DIR, ENV_ENVIRONMENT, ENV_PUBLIC_ORIGIN, LogFormat,
 };
 
-const USAGE: &str = "использование: aurora-web <serve | owner init | owner reset | sessions list | sessions revoke-all | keygen>";
+const USAGE: &str = "использование: aurora-web <serve | owner init | owner reset | sessions list | sessions revoke-all | keygen | vapid keygen>";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let command: Vec<&str> = args.iter().map(String::as_str).collect();
     if !matches!(
         command.as_slice(),
-        ["serve"] | ["owner", "init" | "reset"] | ["sessions", "list" | "revoke-all"] | ["keygen"]
+        ["serve"]
+            | ["owner", "init" | "reset"]
+            | ["sessions", "list" | "revoke-all"]
+            | ["keygen"]
+            | ["vapid", "keygen"]
     ) {
         eprintln!("{USAGE}");
         return ExitCode::from(2);
@@ -78,6 +82,7 @@ async fn run(command: &[&str], config: &Config) -> Result<(), aurora_web::error:
         ["sessions", "list"] => admin::sessions_list(config, env).await,
         ["sessions", "revoke-all"] => admin::sessions_revoke_all(config, env).await,
         ["keygen"] => admin::keygen(),
+        ["vapid", "keygen"] => admin::vapid_keygen(),
         _ => unreachable!("команда проверена в main"),
     }
 }
