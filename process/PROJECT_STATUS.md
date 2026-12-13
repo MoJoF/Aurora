@@ -179,7 +179,8 @@
 ### Где остановились
 
 - `main` (`ad82b53`): PHASE-00…PHASE-09 завершены, CI зелёный.
-- Ветка **`phase-10/web-chat`** отправлена на GitHub, открыт **PR #14** (https://github.com/MoJoF/Aurora/pull/14);
+- Ветка **`phase-10/web-chat`** отправлена на GitHub, открыт **PR #14** (https://github.com/MoJoF/Aurora/pull/14),
+  CI зелёный (Ubuntu, Windows, Docker с `web-e2e`); сливает владелец;
   коммиты поверх `main`:
   решение по каналу, спецификация и ADR, PWA, TASK-0084 (`e36646a`), TASK-0085 (`594a21d`), TASK-0086
   (адаптер `aurora-web`, ADR-0026), TASK-0087 (страница и PWA, локальный запуск).
