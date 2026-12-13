@@ -179,7 +179,8 @@
 ### Где остановились
 
 - `main` (`ad82b53`): PHASE-00…PHASE-09 завершены, CI зелёный.
-- Ветка **`phase-10/web-chat`** — только локально, на GitHub не отправлена, PR нет. Коммиты поверх `main`:
+- Ветка **`phase-10/web-chat`** отправлена на GitHub, открыт **PR #14** (https://github.com/MoJoF/Aurora/pull/14);
+  коммиты поверх `main`:
   решение по каналу, спецификация и ADR, PWA, TASK-0084 (`e36646a`), TASK-0085 (`594a21d`), TASK-0086
   (адаптер `aurora-web`, ADR-0026), TASK-0087 (страница и PWA, локальный запуск).
 - Сделано в PHASE-10: TASK-0083 (спецификация `docs/05-world-interaction/COMMUNICATION_V1.md`, ADR-0024 и
