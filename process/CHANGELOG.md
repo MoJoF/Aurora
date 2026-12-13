@@ -2,6 +2,24 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
+## 2026-12-13 — PHASE-10: развёртывание веб-чата (TASK-0088, TASK-0091)
+
+- **INFRASTRUCTURE** — службы `web` (адаптер, uid 10001, порт не публикуется) и `caddy` (80/443,
+  автоматический сертификат Let's Encrypt, HSTS, `deployment/Caddyfile`) в
+  `deployment/docker-compose.prod.yml`; `[communication]` в `configs/production.toml`; токен канала в
+  `[aurora] env` guardian; домен через `AURORA_WEB_DOMAIN`, `public_origin` — через
+  `AURORA_WEB_PUBLIC_ORIGIN`; шаги первого запуска и команды `web` в `deployment/README.md`.
+- **SECURITY** — Docker Compose монтирует `secrets:` с правами 0777, а `aurora-secret` принимает только
+  400/440/600/640, — в рабочей конфигурации секреты не читались бы. Секреты переведены на примонтированный
+  каталог `./secrets:/run/secrets:ro` с правами, которые задаёт владелец; вход владельца в production
+  обязателен (`auth = "password"`), команда `owner init` — через `docker compose run --rm -it web`.
+- **TESTING** — `scripts/web-e2e.sh` в CI: страница и PWA через `caddy` (TLS internal), вход по паролю и TOTP
+  (неверный код — `401`, верный — `204` и защищённая cookie), диалог, сообщение и ответ поддельной модели,
+  история после перезапуска ядра и адаптера, чужой `Origin` — `403`, внутренний API недоступен снаружи, `/api`
+  не кэшируется, выход завершает сессию. Всего 420 тестов рабочего пространства на PostgreSQL 18;
+  `docker compose config` — без ошибок.
+- **ОСТАЛОСЬ В ФАЗЕ** — уведомления Web Push (TASK-0090): подписка на странице, VAPID, доставка событий.
+
 ## 2026-12-13 — исправление: отправка сообщений в веб-чате
 
 - **COMMUNICATION (исправление)** — поле ввода было видно и без выбранного диалога, а нажатие «Отправить» молча

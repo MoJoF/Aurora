@@ -21,7 +21,7 @@ use tracing::error;
 use aurora_web::admin;
 use aurora_web::server;
 use aurora_web::settings::{
-    Config, DEFAULT_CONFIG_DIR, ENV_CONFIG_DIR, ENV_ENVIRONMENT, LogFormat,
+    Config, DEFAULT_CONFIG_DIR, ENV_CONFIG_DIR, ENV_ENVIRONMENT, ENV_PUBLIC_ORIGIN, LogFormat,
 };
 
 const USAGE: &str = "использование: aurora-web <serve | owner init | owner reset | sessions list | sessions revoke-all | keygen>";
@@ -39,7 +39,9 @@ fn main() -> ExitCode {
     let environment = std::env::var(ENV_ENVIRONMENT).ok();
     let config_dir = std::env::var(ENV_CONFIG_DIR)
         .map_or_else(|_| PathBuf::from(DEFAULT_CONFIG_DIR), PathBuf::from);
-    let config = match Config::load(environment.as_deref(), &config_dir) {
+    let config = match Config::load(environment.as_deref(), &config_dir).and_then(|config| {
+        config.with_public_origin(std::env::var(ENV_PUBLIC_ORIGIN).ok().as_deref())
+    }) {
         Ok(config) => config,
         Err(error) => {
             eprintln!("aurora-web: {error}");

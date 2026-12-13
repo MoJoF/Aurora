@@ -33,20 +33,31 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 1. **Ключ владельца** — на своём компьютере: `aurora-admin keygen --id owner-2026 --out owner.key`.
 2. **`deployment/guardian.toml`** — по образцу `guardian/README.md`, с открытым ключом. В `[aurora] env` должны быть
    `AURORA_DB_PASSWORD_FILE = "/run/secrets/db_app_password"` и
-   `AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key"`, `AURORA_DEEPSEEK_API_KEY_FILE = "/run/secrets/deepseek_api_key"`.
+   `AURORA_IDENTITY_KEY_FILE = "/run/secrets/identity_key"`, `AURORA_DEEPSEEK_API_KEY_FILE = "/run/secrets/deepseek_api_key"`,
+   `AURORA_CHANNEL_WEB_TOKEN_FILE = "/run/secrets/channel_web_token"` (токен канала веб-чата — общий с адаптером).
    Владелец файла — root, права 644.
-3. **Секреты** — три пароля, у каждого — группа контейнеров, которым он нужен (права 440: группе — только чтение,
-   остальным — ничего; иначе программы откажутся их читать):
+3. **Секреты** — каталог `deployment/secrets`, примонтированный в контейнеры как `/run/secrets` (только чтение).
+   У каждого файла — группа контейнеров, которым он нужен (права 440: группе — только чтение, остальным — ничего;
+   иначе программы откажутся их читать). Docker secrets для этого не подходят: они монтируются как 0777.
 
    ```sh
    sudo install -d -m 700 deployment/secrets
-   for f in db_admin_password db_app_password db_backup_password; do
+   for f in db_admin_password db_app_password db_backup_password db_web_password; do
      openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 40 | sudo tee deployment/secrets/$f >/dev/null
    done
+   # Токен канала веб-чата (32 случайных байта) — общий для ядра и адаптера.
+   openssl rand -hex 32 | sudo tee deployment/secrets/channel_web_token >/dev/null
    sudo chown root:999   deployment/secrets/db_admin_password deployment/secrets/db_backup_password
-   sudo chown root:10001 deployment/secrets/db_app_password
+   sudo chown root:10001 deployment/secrets/db_app_password deployment/secrets/db_web_password \
+     deployment/secrets/channel_web_token
    sudo chmod 440 deployment/secrets/db_*
+   sudo chmod 440 deployment/secrets/channel_web_token
    ```
+
+   Ключ шифрования секрета TOTP создаётся после сборки образа (п. 5) командой
+   `docker run --rm -e AURORA_ENV=production -e AURORA_WEB_CONFIG_DIR=/etc/aurora/configs/web aurora:prod aurora-web keygen`
+   и сохраняется в `deployment/secrets/web_key` (`root:10001`, права 440). Потеря ключа — потеря TOTP,
+   помогает `web owner reset`.
 
    Пароли ролей — не короче 16 печатных символов ASCII. Каталог `secrets/` в Git не попадает.
 4. **Ключ Авроры** (`IDENTITY_V1.md` §4). Им подписывается история идентичности; без него ядро не запустится:
@@ -71,6 +82,16 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 
    Расходы списываются с баланса DeepSeek (предоплата, лимита в Авроре нет — ADR-0022); учёт — `ai-admin usage`.
    Выключить слой — `enabled = false` в `[ai]` и пересборка образа.
+4b. **Домен веб-чата.** Купите или возьмите поддомен и направьте запись DNS `A` на IP сервера; откройте порты
+   80 и 443. Домен передаётся `caddy` и адаптеру переменной `AURORA_WEB_DOMAIN` — положите её в
+   `deployment/.env`:
+
+   ```sh
+   echo "AURORA_WEB_DOMAIN=chat.example.org" | sudo tee deployment/.env
+   ```
+
+   Сертификат Let's Encrypt `caddy` выпустит автоматически. Вход владельца обязателен (`auth = "password"`,
+   пароль и TOTP, ADR-0024/0027): режим без пароля в production отклоняется при запуске.
 5. **База, схема, идентичность и личность:**
 
    ```sh
@@ -79,12 +100,22 @@ C="docker compose -f deployment/docker-compose.prod.yml"
    $C --profile tools run --rm db-admin provision-roles  # вход ролям aurora_app и aurora_backup
    $C --profile tools run --rm identity-admin init --reason "первый запуск"   # один раз
    $C --profile tools run --rm personality-admin init --reason "первый запуск" # один раз
-   $C up -d --build
+   $C up -d --build    # postgres, ядро, резервирование, адаптер web и caddy
    ```
 
    Ядро идентичность и личность не создаёт: без них оно завершается с кодом 78 и сообщением о
    `aurora identity init` или `aurora personality init`. `personality-admin init` создаёт начальный профиль,
    утверждённый владельцем (`PERSONALITY_V1.md` §3, встроен в образ).
+
+6. **Первый вход в веб-чат.** Пароль читается с терминала, показывается QR-код для приложения-аутентификатора;
+   вход разрешён после первого кода:
+
+   ```sh
+   $C run --rm -it web owner init
+   ```
+
+   После этого страница открывается по `https://<домен>`. Проверки: `scripts/web-e2e.sh aurora:prod aurora-backup:prod` в CI
+   (страница через caddy с TLS, вход, диалог, ответ поддельной модели, история после перезапуска).
 
 ## Команды владельца
 
@@ -114,6 +145,9 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 | Обращения и расходы | `$C --profile tools run --rm ai-admin usage [--from 2026-12-01] [--to 2026-12-31]` |
 | Смена ключа API модели | заменить содержимое `deployment/secrets/deepseek_api_key` (как в п. 4a), `$C up -d --force-recreate aurora` |
 | Смена ключа Авроры | новый ключ — как в п. 4 первого запуска (в `$K`), затем `$C --profile tools run --rm -v "$K:/out" identity-admin rotate-key /out/identity_key --reason "<основание>"`, заменить `deployment/secrets/identity_key`, `$C up -d --force-recreate aurora` |
+| Вход в веб-чат: настройка / сброс | `$C run --rm -it web owner init` / `$C run --rm -it web owner reset` |
+| Сессии веб-чата | `$C run --rm web sessions list`, `$C run --rm web sessions revoke-all` |
+| Обновить страницу после правок | `$C up -d --build web` (страница собирается в образе стадией `ui`) |
 
 - `migrate` перед изменением непустой базы создаёт и проверяет копию; без неё миграция не выполняется.
 - `restore` принимает только проверенную копию и отказывает, пока ядро подключено к базе. Прежняя база

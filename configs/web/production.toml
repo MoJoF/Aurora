@@ -9,7 +9,10 @@ format = "json"
 [server]
 # Адаптер слушает порт во внутренней сети Docker; наружу его публикует caddy.
 listen = "0.0.0.0:8080"
-# Внешний адрес страницы. Домен владельца — TBD до развёртывания (COMMUNICATION_V1.md §10).
+# Вход владельца обязателен: пароль и TOTP (ADR-0027 разрешает "none" только на loopback в development/test).
+auth = "password"
+# Внешний адрес страницы. При развёртывании заменяется доменом из AURORA_WEB_PUBLIC_ORIGIN
+# (docker-compose.prod.yml): домен задаётся переменной AURORA_WEB_DOMAIN, значение здесь — только пример.
 public_origin = "https://aurora.example.org"
 # Страница чата и PWA (TASK-0087). Каталог собирается при сборке образа.
 ui_dir = "/usr/share/aurora-web/ui"

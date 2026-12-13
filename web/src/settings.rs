@@ -29,6 +29,8 @@ pub const SECRET_CHANNEL_TOKEN: &str = "AURORA_CHANNEL_WEB_TOKEN";
 pub const SECRET_WEB_KEY: &str = "AURORA_WEB_KEY";
 /// Секрет: пароль роли базы `aurora_web`.
 pub const SECRET_DB_PASSWORD: &str = "AURORA_WEB_DB_PASSWORD";
+/// Внешний адрес страницы для развёртывания (переопределяет `server.public_origin`).
+pub const ENV_PUBLIC_ORIGIN: &str = "AURORA_WEB_PUBLIC_ORIGIN";
 /// Роль базы, от которой обязан работать адаптер.
 pub const EXPECTED_DB_USER: &str = "aurora_web";
 
@@ -298,6 +300,19 @@ impl Config {
         Ok(config)
     }
 
+    /// Заменяет `server.public_origin` адресом из окружения (домен задаётся при развёртывании) и проверяет
+    /// конфигурацию заново.
+    ///
+    /// # Errors
+    /// [`OpError::Config`] — новый адрес не проходит проверки (в staging/production только HTTPS).
+    pub fn with_public_origin(mut self, origin: Option<&str>) -> Result<Self, OpError> {
+        if let Some(origin) = origin.map(str::trim).filter(|value| !value.is_empty()) {
+            self.server.public_origin = origin.to_owned();
+            self.validate()?;
+        }
+        Ok(self)
+    }
+
     /// Проверяет значения.
     ///
     /// # Errors
@@ -543,5 +558,27 @@ mod tests {
             Config::parse(PRODUCTION, Environment::Production).expect("production");
         production.server.allowed_origins = vec!["http://localhost:8080".into()];
         assert!(production.validate().is_err(), "в production только HTTPS");
+    }
+
+    #[test]
+    fn public_origin_can_come_from_environment() {
+        let production = Config::parse(PRODUCTION, Environment::Production).expect("production");
+        let config = production
+            .with_public_origin(Some("https://chat.example.org"))
+            .expect("адрес");
+        assert_eq!(config.server.public_origin, "https://chat.example.org");
+
+        let production = Config::parse(PRODUCTION, Environment::Production).expect("production");
+        assert!(
+            production
+                .with_public_origin(Some("http://chat.example.org"))
+                .is_err(),
+            "в production только HTTPS"
+        );
+
+        let production = Config::parse(PRODUCTION, Environment::Production).expect("production");
+        assert!(production.with_public_origin(None).is_ok());
+        let production = Config::parse(PRODUCTION, Environment::Production).expect("production");
+        assert!(production.with_public_origin(Some("  ")).is_ok());
     }
 }

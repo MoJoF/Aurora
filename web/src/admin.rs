@@ -123,12 +123,34 @@ fn ask_password(reset: bool) -> Result<String, OpError> {
              Старое приложение-аутентификатор перестанет подходить."
         );
     }
-    let first = rpassword::prompt_password("Новый пароль (не короче 12 символов): ")?;
-    let second = rpassword::prompt_password("Повторите пароль: ")?;
+    let first = ask_line("Новый пароль (не короче 12 символов): ")?;
+    let second = ask_line("Повторите пароль: ")?;
     if first != second {
         return Err(OpError::Config("пароли не совпадают".into()));
     }
     Ok(first)
+}
+
+/// Читает строку с терминала без эха. Если терминала нет (контейнер без TTY, автоматическая проверка),
+/// читает из stdin — пароль всё равно не попадает в аргументы командной строки.
+fn ask_line(prompt: &str) -> Result<String, OpError> {
+    match rpassword::prompt_password(prompt) {
+        Ok(value) => Ok(value),
+        Err(error) => {
+            eprintln!(
+                "aurora-web: терминал недоступен ({error}); пароль читается из stdin — \
+                 так задают вход автоматические проверки и развёртывание без TTY"
+            );
+            eprint!("{prompt}");
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            let value = line.trim_end_matches(['\r', '\n']).to_owned();
+            if value.is_empty() {
+                return Err(OpError::Config("пустой пароль".into()));
+            }
+            Ok(value)
+        }
+    }
 }
 
 fn setup_error(error: SetupError) -> OpError {
