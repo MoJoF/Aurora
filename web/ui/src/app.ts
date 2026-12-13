@@ -427,8 +427,23 @@ async function sendText(text: string): Promise<void> {
 async function submitMessage(event: SubmitEvent): Promise<void> {
   event.preventDefault();
   const text = messageText.value.trim();
-  if (text === '' || currentConversationId === null) {
+  if (text === '' || sending) {
     return;
+  }
+  // Диалога ещё нет — создаём и отправляем в него (кнопка «Отправить» работает сразу).
+  if (currentConversationId === null) {
+    try {
+      const conversation = await api.createConversation();
+      currentConversationId = conversation.id;
+      await loadConversations();
+      chatEmpty.hidden = true;
+      composer.hidden = false;
+    } catch (error) {
+      if (!handleAuthError(error)) {
+        setText(chatError, `Не удалось создать диалог: ${describe(error)}`);
+      }
+      return;
+    }
   }
   messageText.value = '';
   messageText.style.height = 'auto';

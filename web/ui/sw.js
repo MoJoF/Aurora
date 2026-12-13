@@ -53,35 +53,27 @@ self.addEventListener('fetch', (event) => {
   if (url.pathname.startsWith('/api/')) {
     return;
   }
-  // Навигация: сначала сеть (страница — самое свежее), при отсутствии сети — оболочка из кэша.
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          const copy = response.clone();
-          void caches.open(CACHE).then((cache) => cache.put(request, copy));
-          return response;
-        })
-        .catch(() => caches.match('/').then((cached) => cached ?? new Response('Нет связи с Авророй', {
+  // Оболочка: сначала сеть (обновление применяется сразу после перезагрузки), без сети — кэш. Так новая
+  // страница не застревает в старом service worker.
+  const offline = () =>
+    caches.match(request).then(
+      (cached) =>
+        cached ??
+        new Response('Нет связи с Авророй', {
           status: 503,
           headers: { 'Content-Type': 'text/plain; charset=utf-8' },
-        }))),
+        }),
     );
-    return;
-  }
   event.respondWith(
-    caches.match(request).then((cached) => {
-      if (cached) {
-        return cached;
-      }
-      return fetch(request).then((response) => {
+    fetch(request)
+      .then((response) => {
         if (response.ok) {
           const copy = response.clone();
           void caches.open(CACHE).then((cache) => cache.put(request, copy));
         }
         return response;
-      });
-    }),
+      })
+      .catch(() => offline()),
   );
 });
 

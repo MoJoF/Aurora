@@ -14,6 +14,9 @@
 
 * { box-sizing: border-box; }
 
+/* Атрибут hidden всегда скрывает элемент; иначе display у класса (например, .composer) его перебивает. */
+[hidden] { display: none !important; }
+
 html, body {
   margin: 0;
   height: 100%;

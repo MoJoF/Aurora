@@ -45,6 +45,17 @@ foreach ($dir in @($dev, $secrets, $configs, $configsWeb, $logs, $backups)) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
 }
 
+# Процессы прошлого запуска, если скрипт был прерван (окно закрыто, задача снята): иначе ядро не займёт порт 7080.
+$pidFile = Join-Path $dev "run.pids"
+if (Test-Path $pidFile) {
+    Get-Content $pidFile | ForEach-Object {
+        if ($_ -match '^\d+$') {
+            Stop-Process -Id ([int]$_) -Force -ErrorAction SilentlyContinue
+        }
+    }
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
+}
+
 $pgName = "aurora-dev-pg"
 $pgPort = 5432
 $dbName = "aurora_dev"
@@ -343,6 +354,7 @@ $core = Start-Process -FilePath "target\debug\aurora.exe" -NoNewWindow -PassThru
     -RedirectStandardOutput (Join-Path $logs "core.out") -RedirectStandardError $coreLog
 $adapter = Start-Process -FilePath "target\debug\aurora-web.exe" -NoNewWindow -PassThru -ArgumentList "serve" `
     -RedirectStandardOutput (Join-Path $logs "adapter.out") -RedirectStandardError $webLog
+Set-Content -Path $pidFile -Value "$($core.Id)`n$($adapter.Id)" -Encoding ascii
 
 function Wait-Url([string]$url, [int]$seconds) {
     for ($i = 0; $i -lt $seconds; $i++) {
@@ -386,5 +398,6 @@ try {
             Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
         }
     }
+    Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
     Write-Host "Остановлено. База Docker ($pgName) оставлена: данные сохранятся."
 }
