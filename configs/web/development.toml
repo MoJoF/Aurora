@@ -1,0 +1,33 @@
+# Конфигурация адаптера веб-канала для разработки. Секреты здесь не хранятся.
+environment = "development"
+
+[logging]
+level = "debug"
+format = "pretty"
+
+[server]
+listen = "127.0.0.1:8080"
+# Разработка идёт по открытому HTTP на localhost; в production только HTTPS.
+public_origin = "http://127.0.0.1:8080"
+# Каталог страницы из репозитория (TASK-0087); можно не задавать — останется только API.
+ui_dir = "web/ui/dist"
+body_limit_bytes = 65536
+
+[core]
+# Ядро на том же компьютере (configs/development.toml: communication.listen = "127.0.0.1:7080").
+url = "http://127.0.0.1:7080"
+timeout_secs = 380
+
+[session]
+idle_days = 7
+max_days = 30
+
+[database]
+# Локальный PostgreSQL: deployment/docker-compose.dev.yml.
+host = "127.0.0.1"
+port = 5432
+name = "aurora_dev"
+user = "aurora_web"
+max_connections = 4
+connect_timeout_secs = 5
+statement_timeout_secs = 30

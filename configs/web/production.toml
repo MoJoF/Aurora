@@ -1,0 +1,39 @@
+# Конфигурация адаптера веб-канала (COMMUNICATION_V1.md §10, ADR-0024, ADR-0025). Секреты здесь не хранятся.
+environment = "production"
+
+[logging]
+# JSON — как у ядра: журналы адаптера собираются вместе с остальными.
+level = "info"
+format = "json"
+
+[server]
+# Адаптер слушает порт во внутренней сети Docker; наружу его публикует caddy.
+listen = "0.0.0.0:8080"
+# Внешний адрес страницы. Домен владельца — TBD до развёртывания (COMMUNICATION_V1.md §10).
+public_origin = "https://aurora.example.org"
+# Страница чата и PWA (TASK-0087). Каталог собирается при сборке образа.
+ui_dir = "/usr/share/aurora-web/ui"
+# Наибольший размер тела запроса (§7).
+body_limit_bytes = 65536
+
+[core]
+# Внутренний API ядра во внутренней сети Docker. Наружу порт не публикуется.
+url = "http://aurora:7080"
+# Ответ модели приходит целиком: ожидание немного больше суммы ожиданий ядра
+# (ai.timeout_secs × max_attempts + 10 с, COMMUNICATION_V1.md §5).
+timeout_secs = 380
+
+[session]
+# Сессия завершается после 7 дней без обращений и не позже 30 дней после входа (§7).
+idle_days = 7
+max_days = 30
+
+[database]
+# PostgreSQL (STORAGE_V1.md). Роль адаптера — только схема web; других ролей конфигурация не допускает.
+host = "postgres"
+port = 5432
+name = "aurora"
+user = "aurora_web"
+max_connections = 4
+connect_timeout_secs = 20
+statement_timeout_secs = 30

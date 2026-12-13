@@ -2,6 +2,22 @@
 
 Формат: `docs/10-project-management/CHANGELOG.md`. Новые записи — сверху.
 
+## 2026-12-13 — PHASE-10: адаптер веб-канала (TASK-0086)
+
+- **COMMUNICATION** — крейт `web/` и процесс `aurora-web` (ADR-0025, ADR-0026): вход владельца по паролю и
+  TOTP, сессии в cookie, блокировка попыток, аудит входа, публичный API `/api/v1/…` с передачей диалогов и
+  состояния во внутренний API ядра, статические файлы страницы, команды `serve`, `owner init/reset`,
+  `sessions list/revoke-all`, `keygen`.
+- **SECURITY** — пароль Argon2id (19 МиБ, 2 прохода, 1 поток), TOTP RFC 6238; секрет TOTP зашифрован
+  XChaCha20-Poly1305 ключом из секрета; cookie `__Host-aurora_session` (`Secure`, `HttpOnly`,
+  `SameSite=Strict`), в базе — только SHA-256 токена; проверка `Origin` и `Content-Type`, тело до 64 КиБ,
+  заголовки CSP/nosniff/no-referrer; роль базы проверяется при запуске — только `aurora_web`.
+- **INFRASTRUCTURE** — `configs/web/<окружение>.toml`; `deployment/Dockerfile` собирает `aurora-web` и кладёт
+  его в тот же образ; каталог страницы `/usr/share/aurora-web/ui`.
+- **TESTING** — 41 тест адаптера (29 модульных, 12 на PostgreSQL), всего 416 тестов рабочего пространства на
+  PostgreSQL 18; fmt, clippy `-D warnings`; дымовая проверка процесса (`401`/`403`/`409`, аудит входа). Не
+  проверено: интерактивный ввод пароля в терминале — проверяется при развёртывании (TASK-0088).
+
 ## 2026-12-09 — PHASE-09 (PR #12 и #13, слиты)
 
 - **INTELLIGENCE** — спецификация `AI_GATEWAY_V1.md`; решения владельца — ADR-0022 (лимита расходов нет, личные

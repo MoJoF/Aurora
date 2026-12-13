@@ -1,0 +1,50 @@
+[package]
+name = "aurora-web"
+description = "Адаптер веб-канала Авроры: вход владельца, сессии, публичный API и страница"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "aurora-web"
+path = "src/main.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+aurora-secret = { version = "0.0.1", path = "../secret" }
+aurora-storage = { version = "0.0.1", path = "../storage" }
+# Argon2id для пароля владельца (COMMUNICATION_V1.md §7).
+argon2 = "0.6.0"
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
+base64 = "0.23.1"
+# XChaCha20-Poly1305 для секрета TOTP в базе.
+chacha20poly1305 = "0.11.0"
+getrandom = "0.4.4"
+hmac = "0.13.0"
+# QR-код настройки TOTP в терминале.
+qrcode = { version = "0.15.0", default-features = false, features = ["std"] }
+# Пароль владельца читается с терминала и не попадает в аргументы командной строки.
+rpassword = "7.5.5"
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "rustls"] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sha1 = "0.11.0"
+sha2 = "0.11.0"
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", default-features = false, features = ["rt", "rt-multi-thread", "macros", "signal", "time", "sync", "net", "io-util", "fs"] }
+toml = "1.2.3"
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "json", "env-filter", "ansi", "std"] }
+uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] }
+zeroize = "1.9.2"
+
+[dev-dependencies]
+aurora-storage = { version = "0.0.1", path = "../storage", features = ["testing"] }
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
