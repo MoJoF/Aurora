@@ -546,7 +546,7 @@ async fn activity_is_busy_while_answering_and_idle_after() {
     };
     let app = aurora(&db).await;
     let activity = activity();
-    let model = Arc::new(FakeProvider::replying("fake", "Да.").delayed(Duration::from_millis(300)));
+    let model = Arc::new(FakeProvider::replying("fake", "Да.").delayed(Duration::from_millis(500)));
     let service = Arc::new(
         Service::new(app.clone(), gateway(model), Arc::clone(&activity))
             .await
@@ -568,8 +568,15 @@ async fn activity_is_busy_while_answering_and_idle_after() {
                 .await
         })
     };
-    tokio::time::sleep(Duration::from_millis(100)).await;
-    let busy = activity.snapshot();
+    // Ждём начала работы: на загруженной машине обращение к модели может начаться не сразу.
+    let mut busy = activity.snapshot();
+    for _ in 0..200 {
+        if busy.state == ActivityState::Busy {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+        busy = activity.snapshot();
+    }
     assert_eq!(busy.state, ActivityState::Busy, "пока модель отвечает");
     assert_eq!(busy.title, "Готовит ответ");
 
