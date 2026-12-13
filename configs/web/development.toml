@@ -11,6 +11,8 @@ listen = "127.0.0.1:8080"
 auth = "none"
 # Разработка идёт по открытому HTTP на localhost; в production только HTTPS.
 public_origin = "http://127.0.0.1:8080"
+# Страницу можно открыть и по localhost: при разработке это тот же компьютер (ADR-0027).
+allowed_origins = ["http://localhost:8080"]
 # Каталог страницы из репозитория (TASK-0087); можно не задавать — останется только API.
 ui_dir = "web/ui/dist"
 body_limit_bytes = 65536

@@ -280,6 +280,7 @@ format = "pretty"
 listen = "127.0.0.1:8080"
 auth = "$Auth"
 public_origin = "http://127.0.0.1:8080"
+allowed_origins = ["http://localhost:8080"]
 ui_dir = "web/ui/dist"
 body_limit_bytes = 65536
 

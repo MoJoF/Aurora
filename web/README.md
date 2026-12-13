@@ -70,6 +70,9 @@ TOTP: `scripts\web-dev.ps1 -Auth password` (при первом запуске �
 в staging/production такой конфигурации адаптер откажется запускаться. Развёртывание с HTTPS и паролем на
 домене — TASK-0088 и TASK-0091.
 
+Открывать можно и `http://127.0.0.1:8080`, и `http://localhost:8080`: в разработке оба адреса разрешены
+(`[server] allowed_origins`). Чужие адреса отклоняются проверкой `Origin`.
+
 ## Окружение
 
 - `AURORA_ENV` — окружение (`development`, `test`, `staging`, `production`);

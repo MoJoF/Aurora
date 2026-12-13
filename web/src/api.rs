@@ -536,12 +536,21 @@ async fn protect(State(state): State<AppState>, request: Request, next: Next) ->
             .headers()
             .get(header::ORIGIN)
             .and_then(|value| value.to_str().ok());
-        if origin != Some(state.config.server.public_origin.as_str()) {
-            warn!(%method, "запрос с чужого Origin отклонён");
+        let expected = origin == Some(state.config.server.public_origin.as_str());
+        let additional = origin.is_some_and(|value| {
+            state
+                .config
+                .server
+                .allowed_origins
+                .iter()
+                .any(|allowed| allowed == value)
+        });
+        if !expected && !additional {
+            warn!(%method, origin = ?origin, "запрос с чужого Origin отклонён");
             return fail(
                 StatusCode::FORBIDDEN,
                 "PERMISSION_DENIED",
-                "запрос с чужого адреса отклонён",
+                "страница открыта по адресу, отличному от настроенного (public_origin)",
                 Value::Null,
             );
         }

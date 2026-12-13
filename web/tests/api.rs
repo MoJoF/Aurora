@@ -496,5 +496,16 @@ async fn no_auth_mode_is_local_and_keeps_csrf_protection() {
     let (status, _, _) = call(&app.router, post).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
+    // Адрес localhost при разработке разрешён: страницу открывают и так, и по 127.0.0.1.
+    let localhost = Request::builder()
+        .method(Method::POST)
+        .uri(CONVERSATIONS)
+        .header(header::ORIGIN, "http://localhost:8080")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{}"))
+        .expect("запрос");
+    let (status, _, _) = call(&app.router, localhost).await;
+    assert_eq!(status, StatusCode::OK, "ответ поддельного ядра");
+
     app.db.drop_database().await;
 }

@@ -77,7 +77,9 @@ statement_timeout_secs = 30      # 1..=600, предел одного запро
 
 - `[server]` — `listen`, `auth` (`password` — по умолчанию; `none` — без входа, только loopback в
   development/test, ADR-0027), `public_origin` (в staging/production только `https://`, без пути и
-  завершающей косой черты), `ui_dir` (каталог страницы) и `body_limit_bytes`;
+  завершающей косой черты), `allowed_origins` (дополнительные адреса страницы; в разработке —
+  `http://localhost:8080`, чтобы чат открывался и по `localhost`, и по `127.0.0.1`), `ui_dir` (каталог
+  страницы) и `body_limit_bytes`;
 - `[core]` — адрес внутреннего API ядра во внутренней сети Docker и ожидание ответа (`timeout_secs` больше
   суммы ожиданий ядра: ответ модели приходит целиком);
 - `[session]` — сроки сессий: `idle_days` (по умолчанию 7) и `max_days` (30);

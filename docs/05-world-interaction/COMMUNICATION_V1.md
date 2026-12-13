@@ -316,7 +316,7 @@ Telegram — вместе с этими каналами.
 |---|---|---|
 | ядро `[communication]` | `enabled`, `listen` (`0.0.0.0:7080`); нужны `ai.enabled` и база | Внутренний API каналов |
 | адаптер `configs/web/*.toml` | `listen` (`0.0.0.0:8080`), `core_url`, `public_origin` (`https://<домен>`), сроки сессий | Адаптер |
-| адаптер `[server]` | `auth` (`password` — по умолчанию; `none` — только loopback в development/test, ADR-0027) | Вход владельца |
+| адаптер `[server]` | `auth` (`password` — по умолчанию; `none` — только loopback в development/test, ADR-0027); `allowed_origins` — дополнительные допустимые адреса страницы (в разработке `http://localhost:8080`) | Вход владельца и проверка `Origin` |
 | секреты | `AURORA_CHANNEL_WEB_TOKEN_FILE` (ядро и адаптер), `AURORA_WEB_KEY_FILE`, `AURORA_WEB_VAPID_KEY_FILE`, `AURORA_WEB_DB_PASSWORD_FILE` | Токен канала, ключ шифрования TOTP, ключ VAPID, пароль роли `aurora_web` |
 | `caddy` | `AURORA_WEB_DOMAIN` | Домен; сертификат — автоматически |
 

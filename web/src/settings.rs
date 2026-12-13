@@ -154,6 +154,9 @@ pub struct ServerConfig {
     pub auth: AuthMode,
     /// Внешний адрес страницы: проверка `Origin` и адрес cookie.
     pub public_origin: String,
+    /// Дополнительные допустимые адреса страницы (например, `http://localhost:8080` при разработке).
+    #[serde(default)]
+    pub allowed_origins: Vec<String>,
     /// Каталог со страницей (HTML, скрипты, значки); не задан — только API.
     #[serde(default)]
     pub ui_dir: Option<PathBuf>,
@@ -343,6 +346,9 @@ impl Config {
             }
         }
         self.check_origin("server.public_origin", &self.server.public_origin)?;
+        for origin in &self.server.allowed_origins {
+            self.check_origin("server.allowed_origins", origin)?;
+        }
         self.check_url("core.url", &self.core.url)?;
         if !DB_CONNECTIONS_RANGE.contains(&self.database.max_connections) {
             return invalid("database.max_connections: от 1 до 16".into());
@@ -517,5 +523,25 @@ mod tests {
                 .auth,
             AuthMode::Password
         );
+    }
+
+    #[test]
+    fn allowed_origins_are_validated() {
+        let development =
+            Config::parse(DEVELOPMENT, Environment::Development).expect("development");
+        assert_eq!(
+            development.server.allowed_origins,
+            vec!["http://localhost:8080".to_owned()]
+        );
+        assert!(development.validate().is_ok());
+
+        let mut bad = Config::parse(DEVELOPMENT, Environment::Development).expect("development");
+        bad.server.allowed_origins = vec!["http://localhost:8080/".into()];
+        assert!(bad.validate().is_err());
+
+        let mut production =
+            Config::parse(PRODUCTION, Environment::Production).expect("production");
+        production.server.allowed_origins = vec!["http://localhost:8080".into()];
+        assert!(production.validate().is_err(), "в production только HTTPS");
     }
 }
