@@ -160,6 +160,23 @@ aurora-admin guardian status --key owner.key --node aurora-vps-1
 aurora-admin core status --key owner.key --node aurora-vps-1
 ```
 
+## Локальный запуск с веб-чатом (разработка)
+
+На компьютере разработчика (Windows, Docker Desktop):
+
+```powershell
+scripts\web-dev.ps1
+```
+
+Скрипт поднимает PostgreSQL в Docker, применяет миграции, назначает пароли ролей, один раз создаёт ключ
+Авроры, идентичность и личность, запускает ядро и адаптер `aurora-web`; чат открывается на
+**http://127.0.0.1:8080** (наружу ничего не публикуется). При первом запуске он предложит
+`aurora-web owner init` — пароль и QR-код для приложения-аутентификатора.
+
+Страница собирается отдельно: `cd web/ui; pnpm install; pnpm run build` (см. `web/README.md`). Данные
+разработки — в `data/dev/` (не в Git), журналы — `data/dev/logs/`. Нужен ключ модели
+`deployment/secrets/deepseek_api_key` (шаг 4a). Развёртывание с `caddy` и HTTPS на домене — TASK-0088.
+
 ## Ограничения
 
 - Копии хранятся на том же сервере (том `backups`): при потере сервера теряются и они. Внешнее хранилище и

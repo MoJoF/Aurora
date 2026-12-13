@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="Аврора">
+  <rect width="512" height="512" rx="112" fill="#101418"/>
+  <circle cx="256" cy="256" r="156" fill="none" stroke="#3b82f6" stroke-width="10" opacity="0.6"/>
+  <circle cx="256" cy="100" r="18" fill="#6ea8fe"/>
+  <text x="256" y="330" text-anchor="middle" font-family="Segoe UI, Arial, Helvetica, sans-serif"
+        font-size="236" font-weight="700" fill="#e6edf3">А</text>
+</svg>

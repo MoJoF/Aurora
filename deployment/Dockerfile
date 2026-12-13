@@ -10,7 +10,18 @@
 #   tini (PID 1) → aurora-guardian (root, только CAP_KILL/SETUID/SETGID) → aurora (uid 10001).
 # Конфигурация guardian с открытыми ключами владельца монтируется в /etc/aurora-guardian/guardian.toml.
 
-# ---- Сборка ----
+# ---- Страница веб-канала (COMMUNICATION_V1.md §8.1, TASK-0087) ----
+# TypeScript без фреймворка: отдельная стадия, в образ попадает только собранная оболочка.
+FROM node:24-alpine AS ui
+WORKDIR /ui
+RUN npm install --global --no-audit --no-fund typescript@5.9.3
+COPY web/ui/tsconfig.json web/ui/build.mjs ./
+COPY web/ui/src src
+COPY web/ui/index.html web/ui/styles.css web/ui/manifest.webmanifest web/ui/sw.js ./
+COPY web/ui/icons icons
+RUN node build.mjs && tsc
+
+# ---- Сборка ядра и адаптера ----
 FROM rust:1-slim-trixie AS build
 WORKDIR /src
 
@@ -93,6 +104,9 @@ RUN install -d -m 0700 -o root -g root /var/lib/aurora-guardian \
  && install -d -m 0755 -o root -g root /etc/aurora-guardian \
  && install -d -m 0755 -o root -g root /run/aurora-guardian \
  && install -d -m 0755 -o root -g root /usr/share/aurora-web/ui
+
+# Собранная страница чата (TASK-0087): отдаёт адаптер, служба web.
+COPY --from=ui /ui/dist/ /usr/share/aurora-web/ui/
 
 # guardian работает от root, чтобы запускать aurora под uid 10001 и завершать её процессы;
 # capabilities ограничиваются при запуске контейнера (docker-compose.prod.yml).

@@ -1,0 +1,14 @@
+{
+  "name": "aurora-web-ui",
+  "private": true,
+  "version": "0.0.1",
+  "description": "Страница веб-канала Авроры (COMMUNICATION_V1.md §8)",
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs && tsc",
+    "check": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.0"
+  }
+}
