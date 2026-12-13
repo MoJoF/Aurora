@@ -22,6 +22,18 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 Set-Location $root
 
+# Консоль Windows по умолчанию не в UTF-8: без переключения кириллица из `aurora` и `aurora-web` (подсказки,
+# QR-код) превращается в мусор. PowerShell 5.1 сам этого не делает — переключаем кодовую страницу консоли.
+try {
+    & "$env:SystemRoot\System32\chcp.com" 65001 *> $null
+    $utf8 = New-Object System.Text.UTF8Encoding($false)
+    [Console]::InputEncoding = $utf8
+    [Console]::OutputEncoding = $utf8
+    $OutputEncoding = $utf8
+} catch {
+    Write-Host "Не удалось включить UTF-8 в консоли: подсказки могут отображаться неверно." -ForegroundColor Yellow
+}
+
 $dev = Join-Path $root "data\dev"
 $secrets = Join-Path $dev "secrets"
 $configs = Join-Path $dev "configs"
