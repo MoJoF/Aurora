@@ -139,6 +139,10 @@ if ((Invoke-NativeQuiet { docker info }) -ne 0) {
 
 # --- Секреты ------------------------------------------------------------------------------------------------
 
+Write-Step "Сборка"
+& cargo build --workspace --quiet
+if ($LASTEXITCODE -ne 0) { throw "сборка не удалась" }
+
 $dbAdmin = Get-Secret "db_admin_password" { New-Hex 18 }
 $dbApp = Get-Secret "db_app_password" { New-Hex 18 }
 $dbBackup = Get-Secret "db_backup_password" { New-Hex 18 }
