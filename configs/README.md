@@ -68,3 +68,23 @@ statement_timeout_secs = 30      # 1..=600, предел одного запро
 `production.toml`; `staging` — TBD, будет добавлен при появлении этого окружения.
 
 Полноценный Configuration Manager (версии, откат, защита критических параметров) — TASK-0031.
+
+## web/ — конфигурация адаптера веб-канала
+
+Адаптер `aurora-web` — отдельный процесс (`COMMUNICATION_V1.md` §10, ADR-0025); у него свой каталог
+`configs/web/<окружение>.toml`, который выбирается тем же `AURORA_ENV`, а каталог задаётся
+`AURORA_WEB_CONFIG_DIR` (по умолчанию `configs/web`). Отличия от конфигурации ядра:
+
+- `[server]` — `listen`, `auth` (`password` — по умолчанию; `none` — без входа, только loopback в
+  development/test, ADR-0027), `public_origin` (в staging/production только `https://`, без пути и
+  завершающей косой черты), `allowed_origins` (дополнительные адреса страницы; в разработке —
+  `http://localhost:8080`, чтобы чат открывался и по `localhost`, и по `127.0.0.1`), `ui_dir` (каталог
+  страницы) и `body_limit_bytes`;
+- `[core]` — адрес внутреннего API ядра во внутренней сети Docker и ожидание ответа (`timeout_secs` больше
+  суммы ожиданий ядра: ответ модели приходит целиком);
+- `[session]` — сроки сессий: `idle_days` (по умолчанию 7) и `max_days` (30);
+- `[database]` — только роль `aurora_web` (другая роль — ошибка запуска): адаптер не имеет доступа к данным
+  Авроры.
+
+Секреты адаптера: `AURORA_CHANNEL_WEB_TOKEN` (тот же, что у ядра), `AURORA_WEB_KEY` (ключ шифрования секрета
+TOTP; создаёт `aurora-web keygen`), `AURORA_WEB_DB_PASSWORD`. Формат и правила те же, что для ядра.

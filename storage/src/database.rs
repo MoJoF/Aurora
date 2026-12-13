@@ -5,12 +5,14 @@ use std::time::{Duration, Instant};
 use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{PgConnection, Postgres};
 
+use crate::conversation::Conversations;
 use crate::error::StorageError;
 use crate::identity::Identities;
 use crate::intelligence::Requests;
 use crate::memory::Memories;
 use crate::personality::Personalities;
 use crate::system::Instances;
+use crate::web::Web;
 
 /// Параметры подключения. Пароль передаётся отдельно и здесь не хранится.
 #[derive(Debug, Clone)]
@@ -202,6 +204,16 @@ impl Transaction {
     /// Журнал обращений к моделям в рамках этой транзакции.
     pub fn intelligence(&mut self) -> Requests<'_> {
         Requests::new(self.connection())
+    }
+
+    /// Диалоги, сообщения и уведомления в рамках этой транзакции.
+    pub fn conversation(&mut self) -> Conversations<'_> {
+        Conversations::new(self.connection())
+    }
+
+    /// Данные адаптера веб-канала в рамках этой транзакции.
+    pub fn web(&mut self) -> Web<'_> {
+        Web::new(self.connection())
     }
 
     pub(crate) fn connection(&mut self) -> &mut PgConnection {

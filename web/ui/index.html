@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Аврора</title>
+  <meta name="theme-color" content="#101418">
+  <meta name="description" content="Аврора — цифровая личность. Личный чат владельца.">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div id="app">
+    <section id="login-view" class="view" hidden>
+      <form id="login-form" class="card" autocomplete="on">
+        <h1>Аврора</h1>
+        <p class="muted">Вход владельца: пароль и код из приложения-аутентификатора.</p>
+        <label for="password">Пароль</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12">
+        <label for="code">Код</label>
+        <input id="code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        <button id="login-submit" type="submit">Войти</button>
+        <p id="login-error" class="error" role="alert" hidden></p>
+      </form>
+    </section>
+
+    <section id="chat-view" class="view" hidden>
+      <header class="topbar">
+        <button id="menu-toggle" class="icon" type="button" aria-label="Диалоги" title="Диалоги">☰</button>
+        <h1>Аврора</h1>
+        <div class="topbar-actions">
+          <button id="new-conversation" class="icon" type="button" aria-label="Новый диалог" title="Новый диалог">＋</button>
+          <button id="open-status" class="icon" type="button" aria-label="Состояние" title="Состояние">ⓘ</button>
+          <button id="logout" class="icon" type="button" aria-label="Выйти" title="Выйти">⎋</button>
+        </div>
+      </header>
+      <div id="activity" class="activity">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="activity-text">Аврора свободна</span>
+        <span id="activity-detail" class="muted"></span>
+      </div>
+      <div class="layout">
+        <aside id="conversations" class="sidebar" aria-label="Диалоги">
+          <ul id="conversation-list"></ul>
+          <p id="conversations-empty" class="muted" hidden>Диалогов пока нет. Начните новый.</p>
+        </aside>
+        <main class="chat">
+          <div id="messages" class="messages" aria-live="polite"></div>
+          <p id="chat-empty" class="muted center" hidden>Выберите диалог или начните новый.</p>
+          <form id="composer" class="composer" hidden>
+            <textarea id="message-text" rows="1" placeholder="Сообщение Авроре…" maxlength="32000" required></textarea>
+            <button id="send" type="submit">Отправить</button>
+          </form>
+          <p id="chat-status" class="muted center" hidden>Аврора отвечает…</p>
+          <p id="chat-error" class="error center" role="alert" hidden></p>
+        </main>
+      </div>
+    </section>
+
+    <section id="status-view" class="view" hidden>
+      <header class="topbar">
+        <button id="status-back" class="icon" type="button" aria-label="Назад" title="Назад">←</button>
+        <h1>Состояние</h1>
+        <div class="topbar-actions"><button id="status-refresh" class="icon" type="button" aria-label="Обновить" title="Обновить">⟳</button></div>
+      </header>
+      <div class="panel">
+        <h2>Сейчас</h2>
+        <p id="status-now" class="activity-line">—</p>
+        <h2>Ядро</h2>
+        <p id="status-aurora" class="muted">—</p>
+        <h2>Модели</h2>
+        <ul id="status-models" class="plain"></ul>
+        <h2>Обращения и расходы</h2>
+        <p class="muted">Сегодня</p>
+        <table id="usage-today" class="usage"></table>
+        <p class="muted">За 30 дней</p>
+        <table id="usage-month" class="usage"></table>
+        <h2>Устройства</h2>
+        <p class="muted">«Выйти на всех устройствах» завершает все сессии, кроме этой, — вход понадобится заново.</p>
+        <button id="logout-all" type="button" class="danger">Выйти на всех устройствах</button>
+        <h2>Уведомления</h2>
+        <p id="push-state" class="muted">—</p>
+        <div class="row-actions">
+          <button id="push-enable" type="button">Включить на этом устройстве</button>
+          <button id="push-disable" type="button">Отключить на этом устройстве</button>
+          <button id="push-disable-all" type="button">Отключить на всех</button>
+        </div>
+        <p id="push-error" class="error" role="alert" hidden></p>
+        <p id="status-error" class="error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <div id="install-banner" class="banner" hidden>
+      <span id="install-text">Установить Аврору как приложение?</span>
+      <button id="install" type="button">Установить</button>
+      <button id="install-dismiss" type="button" class="icon" aria-label="Скрыть">✕</button>
+    </div>
+    <div id="update-banner" class="banner" hidden>
+      <span>Доступна новая версия</span>
+      <button id="reload" type="button">Обновить</button>
+    </div>
+    <div id="toast" class="toast" role="status" hidden></div>
+  </div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

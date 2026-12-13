@@ -20,6 +20,8 @@ pub enum Role {
     App,
     /// Плановое резервирование (только чтение).
     Backup,
+    /// Адаптер веб-канала (только схема `web`).
+    Web,
 }
 
 impl Role {
@@ -29,6 +31,7 @@ impl Role {
         match self {
             Self::App => "aurora_app",
             Self::Backup => "aurora_backup",
+            Self::Web => "aurora_web",
         }
     }
 }

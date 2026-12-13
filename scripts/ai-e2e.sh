@@ -22,6 +22,7 @@ KEYS=aurora-ai-e2e-keys
 DB=aurora
 ADMIN_USER=aurora_admin
 MODEL_KEY=e2e-model-key-not-a-secret
+CHANNEL_TOKEN=e2e-channel-token-not-a-secret-0123456789
 export MSYS_NO_PATHCONV=1
 host_path() { if command -v cygpath >/dev/null 2>&1; then cygpath -m "$1"; else echo "$1"; fi; }
 random() { head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n'; }
@@ -121,6 +122,9 @@ price_currency = "USD"
 price_input_per_mtok = "0.30"
 price_input_cached_per_mtok = "0.006"
 price_output_per_mtok = "1.20"
+[communication]
+enabled = true
+listen = "0.0.0.0:7080"
 TOML
 chmod 755 "$WORK"
 chmod 644 "$WORK/test.toml"
@@ -143,6 +147,7 @@ start_core() {
     --entrypoint /usr/local/bin/aurora \
     -e AURORA_ENV=test -e AURORA_CONFIG_DIR=/cfg -e AURORA_NODE=ai-e2e \
     -e AURORA_DB_PASSWORD="$APP_PW" -e AURORA_IDENTITY_KEY_FILE=/keys/identity_key "${model_env[@]}" \
+    -e AURORA_CHANNEL_WEB_TOKEN="$CHANNEL_TOKEN" \
     -v "$(host_path "$WORK"):/cfg:ro" -v "$KEYS:/keys:ro" \
     "$CORE_IMAGE" >/dev/null
 }
@@ -242,7 +247,39 @@ body() { docker exec "$MODEL" cat "/tmp/request.$1" | tr -d '\r' | sed '1,/^$/d'
   || fail "обращение к новой модели не записано"
 pass "замена модели и перезапуск: новой модели ушёл тот же запрос (та же Аврора)"
 
-# --- 6. Модель недоступна: явный отказ (код 1), обращение в журнале с нулевой стоимостью ---
+# --- 6. Канал общения: внутренний API ядра только с токеном канала; диалог, ответ, уведомление ---
+start_core
+for _ in $(seq 1 60); do
+  docker logs "$CORE" 2>&1 | contains "внутренний API каналов открыт" && break
+  [ "$(docker inspect -f '{{.State.Running}}' "$CORE")" = "true" ] || fail "ядро с каналом общения завершилось при запуске"
+  sleep 0.5
+done
+# Запрос к API из отдельного контейнера во внутренней сети (busybox wget); на узел порт не публикуется.
+channel() {
+  local token=$1 path=$2 data=${3:-}
+  local args=(-q -O - -T 30 --header "Content-Type: application/json")
+  [ -z "$token" ] || args+=(--header "Authorization: Bearer $token")
+  [ -z "$data" ] || args+=(--post-data "$data")
+  docker run --rm --network "$NET" alpine:3 wget "${args[@]}" "http://$CORE:7080$path" 2>&1
+}
+[ -z "$(docker port "$CORE")" ] || fail "порт ядра опубликован на узле: $(docker port "$CORE")"
+out=$(channel "" /internal/v1/status) || true
+echo "$out" | contains "401" || fail "API без токена не отклонён: $out"
+out=$(channel "wrong-token-wrong-token-wrong-token-00" /internal/v1/status) || true
+echo "$out" | contains "401" || fail "чужой токен не отклонён: $out"
+out=$(channel "$CHANNEL_TOKEN" /internal/v1/conversations '{"title":"e2e"}')
+CONV=$(echo "$out" | sed -n 's/.*"id":"\([0-9a-f-]*\)".*/\1/p' | head -1)
+[ -n "$CONV" ] || fail "диалог не создан: $out"
+out=$(channel "$CHANNEL_TOKEN" "/internal/v1/conversations/$CONV/messages" \
+  '{"text":"Какой джаз я люблю?","client_message_id":"01a00000-0000-7000-8000-000000000001"}')
+echo "$out" | contains '"author":"aurora"' || fail "Аврора не ответила через канал: $out"
+channel "$CHANNEL_TOKEN" "/internal/v1/notifications?after=0" | contains '"kind":"reply"' \
+  || fail "нет уведомления об ответе"
+docker stop -t 20 "$CORE" >/dev/null
+[ "$(docker inspect -f '{{.State.ExitCode}}' "$CORE")" -eq 0 ] || fail "ядро с каналом общения не остановилось штатно"
+pass "канал общения: без токена — 401, порт не опубликован; диалог, ответ Авроры, уведомление"
+
+# --- 7. Модель недоступна: явный отказ (код 1), обращение в журнале с нулевой стоимостью ---
 docker rm -f "$MODEL" >/dev/null
 out=$(expect_code 1 owner ai ask "Что ты помнишь про джаз?")
 echo "$out" | contains "записано в журнал" || fail "нет ссылки на журнал: $out"
@@ -250,13 +287,13 @@ echo "$out" | contains "записано в журнал" || fail "нет ссы
   || fail "отказ не записан: $(sql "SELECT outcome, cost_micro FROM intelligence.requests")"
 pass "модель недоступна: ответ не имитируется (код 1), обращение записано"
 
-# --- 7. Расходы ---
+# --- 8. Расходы ---
 out=$(owner ai usage --from "$(date -u +%Y-%m-%d)")
-echo "$out" | tr -d ' \n' | contains '"totals":\[{"cost":"0.000840","currency":"USD","failed":0,"requests":2}\]' \
+echo "$out" | tr -d ' \n' | contains '"totals":\[{"cost":"0.001260","currency":"USD","failed":0,"requests":3}\]' \
   && echo "$out" | contains '"failed_without_answer": 1' || fail "итоги расходов не те: $out"
 pass "ai usage: обращения и расходы за день"
 
-# --- 8. Ответы модели не изменили идентичность, личность и память ---
+# --- 9. Ответы модели не изменили идентичность, личность и память ---
 out=$(NO_MODEL_KEY=1 expect_code 0 owner continuity compare - < "$WORK/before.json")
 [ "$(json_field status "$out")" = "identical" ] || fail "после обращений к модели снимок изменился: $out"
 pass "снимок преемственности после обращений к модели — identical"

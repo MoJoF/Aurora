@@ -13,7 +13,7 @@ use std::str::FromStr as _;
 use std::sync::Arc;
 use std::time::Instant;
 
-use aurora_ai::context::{self, DEFAULT_MEMORY_BUDGET, Sources};
+use aurora_ai::context::{self, DEFAULT_HISTORY_BUDGET, DEFAULT_MEMORY_BUDGET, Sources, Turn};
 use aurora_ai::evaluate::{self, Flag};
 use aurora_ai::journal::{self, Initiator, Meta};
 use aurora_ai::{
@@ -64,6 +64,8 @@ pub fn connect(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ask {
     pub message: String,
+    /// Прежние реплики диалога по порядку; пусто — вне диалога (`aurora ai ask`).
+    pub history: Vec<Turn>,
     /// `Some` — только эта модель, без резервных (`aurora ai ask --model`).
     pub model: Option<String>,
     pub initiator: Initiator,
@@ -162,7 +164,7 @@ pub async fn ask(db: &Database, gateway: &Gateway, request: &Ask) -> Result<Answ
         }
         None => Vec::new(),
     };
-    // Рабочая память в версии 1 пуста: разговор не сохраняется (PHASE-10).
+    // Рабочая память пуста: разговор передаётся историей диалога, в память он не записывается (ADR-0024).
     let working = WorkingMemory::default();
     let sources = Sources {
         aurora_id: loaded.identity.aurora_id,
@@ -170,6 +172,8 @@ pub async fn ask(db: &Database, gateway: &Gateway, request: &Ask) -> Result<Answ
         personality: elements.as_deref(),
         memories: &memories,
         working: &working,
+        history: &request.history,
+        history_budget: DEFAULT_HISTORY_BUDGET,
         message: &request.message,
         memory_budget: DEFAULT_MEMORY_BUDGET,
     };

@@ -20,6 +20,8 @@ pub const SECRET_ADMIN: &str = "AURORA_DB_ADMIN_PASSWORD";
 pub const SECRET_BACKUP: &str = "AURORA_BACKUP_DB_PASSWORD";
 /// Секрет: пароль роли `aurora_app` (только для `provision-roles`).
 pub const SECRET_APP: &str = "AURORA_DB_APP_PASSWORD";
+/// Секрет: пароль роли `aurora_web` (только для `provision-roles`; не задан — роли вход не разрешается).
+pub const SECRET_WEB: &str = "AURORA_WEB_DB_PASSWORD";
 /// Каталог копий и каталога.
 pub const ENV_DIR: &str = "AURORA_BACKUP_DIR";
 /// Интервал плановых копий, секунды.

@@ -1,0 +1,31 @@
+# Конфигурация адаптера веб-канала для сквозных проверок в контейнере (scripts/web-e2e.sh).
+# Как production, но без домена и без страницы: проверяется API и вход.
+environment = "test"
+
+[logging]
+level = "info"
+format = "json"
+
+[server]
+listen = "0.0.0.0:8080"
+# Проверки идут через caddy с сертификатом tls internal — адрес тоже HTTPS.
+public_origin = "https://web.test"
+body_limit_bytes = 65536
+
+[core]
+url = "http://aurora:7080"
+# Поддельная модель отвечает быстро; ожидание может быть короче рабочего.
+timeout_secs = 60
+
+[session]
+idle_days = 7
+max_days = 30
+
+[database]
+host = "postgres"
+port = 5432
+name = "aurora"
+user = "aurora_web"
+max_connections = 4
+connect_timeout_secs = 20
+statement_timeout_secs = 30
