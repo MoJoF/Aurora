@@ -325,6 +325,10 @@ COOKIE=$(sed -n 's/^[Ss]et-[Cc]ookie: \(__Host-aurora_session=[^;]*\).*/\1/p' "$
 [ -n "$COOKIE" ] || fail "cookie не разобрана"
 session_json=$(curl -sS --max-time 20 "${CURL_TLS[@]}" -H "Cookie: $COOKIE" "$ORIGIN/api/v1/session")
 echo "$session_json" | contains '"mode":"password"' || fail "режим сессии не password: $session_json"
+STATUS_JSON=$(curl -sS --max-time 20 "${CURL_TLS[@]}" -H "Cookie: $COOKIE" "$ORIGIN/api/v1/status")
+echo "$STATUS_JSON" | contains '"activity"' || fail "в состоянии нет текущей деятельности: $STATUS_JSON"
+echo "$STATUS_JSON" | contains '"state":"idle"' || fail "без работы Аврора не «свободна»: $STATUS_JSON"
+echo "$STATUS_JSON" | contains '"title":"Аврора свободна"' || fail "заголовок деятельности не тот: $STATUS_JSON"
 pass "вход по паролю и TOTP: неверный код — 401, верный — 204 и защищённая cookie"
 
 # --- 4. Диалог, сообщение и ответ; чужой Origin отклоняется ---

@@ -238,8 +238,10 @@ fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreE
         source,
     })?;
     let ai = add_ai(config, &storage)?;
+    // Доска текущей деятельности одна на процесс: панель показывает, чем Аврора занята сейчас.
+    let activity = std::sync::Arc::new(aurora_core::activity::ActivityBoard::new());
     let communication = match &ai {
-        Some(ai) => add_communication(config, ai, &storage)?,
+        Some(ai) => add_communication(config, ai, &storage, &activity)?,
         None => None,
     };
     launcher.add(Box::new(storage))?;
@@ -261,6 +263,7 @@ fn add_communication(
     config: &CoreConfig,
     ai: &AiComponent,
     storage: &StorageComponent,
+    activity: &std::sync::Arc<aurora_core::activity::ActivityBoard>,
 ) -> Result<Option<CommunicationComponent>, CoreError> {
     let (true, Some(listen)) = (config.communication.enabled, config.communication.listen) else {
         info!("канал общения выключен (communication.enabled = false)");
@@ -268,13 +271,19 @@ fn add_communication(
     };
     let env = |name: &str| std::env::var(name).ok();
     let token = secret::load(communication::ENV_CHANNEL_WEB_TOKEN, env)?;
-    CommunicationComponent::new(ai.gateway(), storage.handle(), listen, token)
-        .map(Some)
-        .map_err(|source| CoreError::Component {
-            component: component_id(communication::COMPONENT_ID),
-            operation: "create",
-            source,
-        })
+    CommunicationComponent::new(
+        ai.gateway(),
+        storage.handle(),
+        std::sync::Arc::clone(activity),
+        listen,
+        token,
+    )
+    .map(Some)
+    .map_err(|source| CoreError::Component {
+        component: component_id(communication::COMPONENT_ID),
+        operation: "create",
+        source,
+    })
 }
 
 /// Компонент интеллектуального слоя, если он включён: реестр уже проверен с конфигурацией, здесь загружаются

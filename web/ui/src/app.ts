@@ -6,6 +6,7 @@
 import {
   ApiError,
   api,
+  type Activity,
   type Conversation,
   type Message,
   type Status,
@@ -46,6 +47,10 @@ const chatStatus = $('chat-status');
 const chatError = $('chat-error');
 
 const statusAurora = $('status-aurora');
+const statusNow = $('status-now');
+const activityBar = $('activity');
+const activityText = $('activity-text');
+const activityDetail = $('activity-detail');
 const statusModels = $<HTMLUListElement>('status-models');
 const usageToday = $<HTMLTableElement>('usage-today');
 const usageMonth = $<HTMLTableElement>('usage-month');
@@ -59,6 +64,7 @@ const toastBox = $('toast');
 let currentConversationId: string | null = null;
 let sending = false;
 let authMode: 'password' | 'none' = 'password';
+let activityTimer: number | undefined;
 let toastTimer: number | undefined;
 let deferredInstall: Event & { prompt?: () => Promise<void> } | null = null;
 
@@ -126,6 +132,10 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 /** Сессия истекла: возвращает к входу и показывает причину. */
 function requireLogin(message: string | null): void {
+  if (activityTimer !== undefined) {
+    window.clearInterval(activityTimer);
+    activityTimer = undefined;
+  }
   setText(loginError, message);
   passwordInput.value = '';
   codeInput.value = '';
@@ -212,6 +222,37 @@ async function openChat(): Promise<void> {
   if (currentConversationId !== null) {
     await selectConversation(currentConversationId);
   }
+  if (activityTimer !== undefined) {
+    window.clearInterval(activityTimer);
+  }
+  activityTimer = window.setInterval(() => {
+    if (!document.hidden) {
+      void refreshActivity();
+    }
+  }, 5000);
+  await refreshActivity();
+}
+
+/** Показывает, чем Аврора занята сейчас (опрос состояния ядра). */
+async function refreshActivity(): Promise<void> {
+  try {
+    const status = await api.status();
+    renderActivity(status.activity);
+  } catch (error) {
+    if (handleAuthError(error)) {
+      return;
+    }
+    // Ядро недоступно — оставляем последнее известное состояние, панель не мигает.
+  }
+}
+
+function renderActivity(activity: Activity): void {
+  const busy = activity.state === 'busy';
+  activityBar.classList.toggle('busy', busy);
+  activityText.textContent = activity.title;
+  activityDetail.textContent = activity.detail ?? '';
+  statusNow.textContent =
+    activity.detail === null ? activity.title : `${activity.title} — ${activity.detail}`;
 }
 
 async function loadConversations(): Promise<void> {
@@ -420,6 +461,7 @@ async function sendText(text: string): Promise<void> {
     await loadMessages(id).catch(() => undefined);
   } finally {
     setSending(false);
+    void refreshActivity();
     messageText.focus();
   }
 }
@@ -464,6 +506,7 @@ async function refreshStatus(): Promise<void> {
   try {
     const status = await api.status();
     renderStatus(status);
+    renderActivity(status.activity);
   } catch (error) {
     if (!handleAuthError(error)) {
       setText(statusError, `Состояние недоступно: ${describe(error)}`);

@@ -40,9 +40,18 @@ export interface ModelState {
   last_error: string | null;
 }
 
+/** Чем Аврора занята сейчас (`COMMUNICATION_V1.md` §8). */
+export interface Activity {
+  state: 'idle' | 'busy';
+  title: string;
+  detail: string | null;
+  since: string;
+}
+
 export interface Status {
   aurora: string;
   models: ModelState[];
+  activity: Activity;
   usage: {
     today: UsageRow[];
     last_30_days: UsageRow[];

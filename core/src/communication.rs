@@ -37,6 +37,7 @@ use tokio::sync::{Notify, oneshot};
 use tokio::task::JoinHandle;
 use tracing::{error, info, warn};
 
+use crate::activity::{Activity, ActivityBoard};
 use crate::ai::{self, Ask, AskError};
 use crate::component::{BoxFuture, Component, ComponentContext, ComponentId, Health};
 use crate::error::{ComponentError, ErrorCategory};
@@ -161,6 +162,8 @@ pub struct Status {
     pub models: Vec<ModelStatus>,
     pub today: Vec<UsageRow>,
     pub last_30_days: Vec<UsageRow>,
+    /// Чем Аврора занята сейчас.
+    pub activity: Activity,
 }
 
 /// Диалоги и ответ Авроры. Создаётся при запуске компонента, когда база подключена и идентичность есть.
@@ -168,6 +171,7 @@ pub struct Service {
     db: Database,
     gateway: Arc<Gateway>,
     aurora_id: Uuid,
+    activity: Arc<ActivityBoard>,
     notify: Notify,
 }
 
@@ -176,7 +180,11 @@ impl Service {
     ///
     /// # Errors
     /// [`StorageError::NotFound`] — идентичность не создана; ошибки базы.
-    pub async fn new(db: Database, gateway: Arc<Gateway>) -> Result<Self, StorageError> {
+    pub async fn new(
+        db: Database,
+        gateway: Arc<Gateway>,
+        activity: Arc<ActivityBoard>,
+    ) -> Result<Self, StorageError> {
         let mut tx = db.begin().await?;
         let record = tx.identity().load().await?;
         tx.rollback().await?;
@@ -187,6 +195,7 @@ impl Service {
             db,
             gateway,
             aurora_id,
+            activity,
             notify: Notify::new(),
         })
     }
@@ -334,6 +343,11 @@ impl Service {
             initiator: Initiator::Owner,
             correlation_id: owner.message_id,
         };
+        // Пока идёт обращение к модели, панель показывает, что Аврора занята ответом.
+        let _working = self.activity.working(
+            "Готовит ответ",
+            Some("отвечает на сообщение владельца".into()),
+        );
         match ai::ask(&self.db, &self.gateway, &request).await {
             Ok(answer) => {
                 let mut tx = self.db.begin().await?;
@@ -447,6 +461,7 @@ impl Service {
             models,
             today,
             last_30_days,
+            activity: self.activity.snapshot(),
         })
     }
 
@@ -905,6 +920,12 @@ async fn status(State(state): State<ApiState>) -> Response {
                     "today": usage_json(&status.today),
                     "last_30_days": usage_json(&status.last_30_days),
                 },
+                "activity": {
+                    "state": status.activity.state.as_str(),
+                    "title": status.activity.title,
+                    "detail": status.activity.detail,
+                    "since": format_utc(status.activity.since_ms),
+                },
             }),
         ),
         Err(error) => storage_failure(&error),
@@ -961,6 +982,7 @@ pub struct CommunicationComponent {
     manifest: ComponentManifest,
     db: DatabaseHandle,
     gateway: Arc<Gateway>,
+    activity: Arc<ActivityBoard>,
     listen: SocketAddr,
     token: Secret,
     running: Option<Running>,
@@ -974,6 +996,7 @@ impl CommunicationComponent {
     pub fn new(
         gateway: Arc<Gateway>,
         db: DatabaseHandle,
+        activity: Arc<ActivityBoard>,
         listen: SocketAddr,
         token: Secret,
     ) -> Result<Self, ComponentError> {
@@ -999,6 +1022,7 @@ impl CommunicationComponent {
             manifest,
             db,
             gateway,
+            activity,
             listen,
             token,
             running: None,
@@ -1024,7 +1048,7 @@ impl Component for CommunicationComponent {
                 |e: StorageError| ComponentError::new(ErrorCategory::Storage, e.to_string());
             let db = self.db.require()?;
             let service = Arc::new(
-                Service::new(db, Arc::clone(&self.gateway))
+                Service::new(db, Arc::clone(&self.gateway), Arc::clone(&self.activity))
                     .await
                     .map_err(storage)?,
             );

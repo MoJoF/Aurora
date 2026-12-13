@@ -11,6 +11,7 @@ use aurora_ai::fake::FakeProvider;
 use aurora_ai::provider::Role as MessageRole;
 use aurora_ai::registry::{ModelSpec, Prices, ProviderKind, RegisteredModel};
 use aurora_ai::{ErrorClass, Gateway, RetryPolicy};
+use aurora_core::activity::{ActivityBoard, ActivityState};
 use aurora_core::communication::{self, FailureReason, SendError, Sent, Service};
 use aurora_core::continuity::{self, Verdict};
 use aurora_identity::IdentitySigningKey;
@@ -26,6 +27,10 @@ use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 const TOKEN: &str = "test-channel-token-0123456789abcdef";
+
+fn activity() -> Arc<ActivityBoard> {
+    Arc::new(ActivityBoard::new())
+}
 
 fn gateway(provider: Arc<FakeProvider>) -> Arc<Gateway> {
     let spec = ModelSpec {
@@ -98,7 +103,7 @@ async fn dialogue_history_repeat_and_notifications() {
     let app = aurora(&db).await;
     let before = continuity::take(&app, "до".into()).await.unwrap();
     let model = Arc::new(FakeProvider::replying("fake", "Слушаю."));
-    let service = Service::new(app.clone(), gateway(model.clone()))
+    let service = Service::new(app.clone(), gateway(model.clone()), activity())
         .await
         .unwrap();
 
@@ -253,7 +258,9 @@ async fn model_failure_is_not_imitated_and_is_notified() {
     };
     let app = aurora(&db).await;
     let model = Arc::new(FakeProvider::scripted("fake").then_fail(ErrorClass::Balance));
-    let service = Service::new(app.clone(), gateway(model)).await.unwrap();
+    let service = Service::new(app.clone(), gateway(model), activity())
+        .await
+        .unwrap();
     let conversation = service.create(None).await.unwrap();
     let client = Uuid::now_v7();
 
@@ -327,6 +334,7 @@ async fn pending_messages_are_failed_after_crash() {
     let service = Service::new(
         app.clone(),
         gateway(Arc::new(FakeProvider::replying("fake", "ок"))),
+        activity(),
     )
     .await
     .unwrap();
@@ -402,6 +410,7 @@ async fn internal_api_requires_channel_token() {
     let service = Service::new(
         app_db.clone(),
         gateway(Arc::new(FakeProvider::replying("fake", "Здравствуй."))),
+        activity(),
     )
     .await
     .unwrap();
@@ -527,5 +536,50 @@ async fn internal_api_requires_channel_token() {
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
     app_db.close().await;
+    db.drop_database().await;
+}
+
+#[tokio::test]
+async fn activity_is_busy_while_answering_and_idle_after() {
+    let Some(db) = TestDatabase::migrated().await else {
+        return;
+    };
+    let app = aurora(&db).await;
+    let activity = activity();
+    let model = Arc::new(FakeProvider::replying("fake", "Да.").delayed(Duration::from_millis(300)));
+    let service = Arc::new(
+        Service::new(app.clone(), gateway(model), Arc::clone(&activity))
+            .await
+            .unwrap(),
+    );
+    let conversation = service.create(None).await.unwrap();
+    assert_eq!(
+        activity.snapshot().state,
+        ActivityState::Idle,
+        "до отправки Аврора свободна"
+    );
+
+    let conversation_id = conversation.conversation_id;
+    let sender = {
+        let service = Arc::clone(&service);
+        tokio::spawn(async move {
+            service
+                .send(conversation_id, Uuid::now_v7(), "Привет")
+                .await
+        })
+    };
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let busy = activity.snapshot();
+    assert_eq!(busy.state, ActivityState::Busy, "пока модель отвечает");
+    assert_eq!(busy.title, "Готовит ответ");
+
+    let result = sender.await.unwrap();
+    assert!(matches!(result, Ok(Sent::Answered { .. })), "{result:?}");
+    assert_eq!(
+        activity.snapshot().state,
+        ActivityState::Idle,
+        "после ответа Аврора свободна"
+    );
+    app.close().await;
     db.drop_database().await;
 }

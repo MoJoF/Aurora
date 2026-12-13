@@ -36,6 +36,11 @@
           <button id="logout" class="icon" type="button" aria-label="Выйти" title="Выйти">⎋</button>
         </div>
       </header>
+      <div id="activity" class="activity">
+        <span class="dot" aria-hidden="true"></span>
+        <span id="activity-text">Аврора свободна</span>
+        <span id="activity-detail" class="muted"></span>
+      </div>
       <div class="layout">
         <aside id="conversations" class="sidebar" aria-label="Диалоги">
           <ul id="conversation-list"></ul>
@@ -61,6 +66,8 @@
         <div class="topbar-actions"><button id="status-refresh" class="icon" type="button" aria-label="Обновить" title="Обновить">⟳</button></div>
       </header>
       <div class="panel">
+        <h2>Сейчас</h2>
+        <p id="status-now" class="activity-line">—</p>
         <h2>Ядро</h2>
         <p id="status-aurora" class="muted">—</p>
         <h2>Модели</h2>

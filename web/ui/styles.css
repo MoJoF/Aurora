@@ -96,6 +96,42 @@ h2 { font-size: 0.95rem; margin: 1.2rem 0 0.4rem; color: var(--muted); text-tran
 
 .layout { flex: 1; display: flex; min-height: 0; }
 
+/* Текущая деятельность в шапке чата. */
+.activity {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.35rem 0.8rem;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-2);
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.activity .dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: none;
+}
+.activity.busy .dot {
+  background: var(--accent);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+.activity.busy #activity-text {
+  color: var(--text);
+}
+.activity #activity-detail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.activity-line { margin: 0.2rem 0 0.6rem; }
+@keyframes pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
 .sidebar {
   width: 280px;
   border-right: 1px solid var(--border);
