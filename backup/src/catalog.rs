@@ -54,7 +54,13 @@ pub struct PersonalityMark {
 /// Память в копии (`MEMORY_V1.md` §12): последнее событие истории памяти; форма та же, что у личности.
 pub type MemoryMark = PersonalityMark;
 
+/// Знания и опыт в копии (`KNOWLEDGE_V1.md` §13): последнее событие истории знаний.
+pub type KnowledgeMark = PersonalityMark;
+
 /// Запись каталога.
+// Крупнейший вариант — `BackupCreated` с отметками четырёх историй; записей каталога немного (одна на
+// операцию резервирования), поэтому упаковка в `Box` не нужна.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "event", deny_unknown_fields)]
 pub enum Event {
@@ -77,6 +83,9 @@ pub enum Event {
         /// Нет у копий без памяти (база до PHASE-07 или память пуста).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         memory: Option<MemoryMark>,
+        /// Нет у копий без знаний (база до PHASE-11 или знания пусты).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        knowledge: Option<KnowledgeMark>,
         at_unix: u64,
     },
     #[serde(rename = "backup.verified")]
@@ -144,6 +153,7 @@ pub struct Copy {
     pub identity: Option<IdentityMark>,
     pub personality: Option<PersonalityMark>,
     pub memory: Option<MemoryMark>,
+    pub knowledge: Option<KnowledgeMark>,
     pub created_unix: u64,
     pub verification: Verification,
     pub deleted: bool,
@@ -175,6 +185,7 @@ pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
                 identity,
                 personality,
                 memory,
+                knowledge,
                 at_unix,
                 ..
             } => {
@@ -191,6 +202,7 @@ pub fn fold(events: &[Event]) -> BTreeMap<String, Copy> {
                         identity: identity.clone(),
                         personality: personality.clone(),
                         memory: memory.clone(),
+                        knowledge: knowledge.clone(),
                         created_unix: *at_unix,
                         verification: Verification::Unverified,
                         deleted: false,
@@ -373,6 +385,7 @@ mod tests {
             identity: None,
             personality: None,
             memory: None,
+            knowledge: None,
             at_unix: at,
         }
     }
@@ -447,6 +460,7 @@ mod tests {
         assert!(!plain.contains("identity"));
         assert!(!plain.contains("personality"));
         assert!(!plain.contains("memory"));
+        assert!(!plain.contains("knowledge"));
     }
 
     #[test]
@@ -496,6 +510,31 @@ mod tests {
         let text = serde_json::to_string(&event).unwrap();
         let parsed: Event = serde_json::from_str(&text).unwrap();
         assert_eq!(fold(&[parsed])["b"].memory, Some(mark));
+    }
+
+    #[test]
+    fn records_before_knowledge_still_parse_and_mark_round_trips() {
+        // Запись PHASE-10: знания не отмечены, формат PHASE-10 читается.
+        let old = "{\"event\":\"backup.created\",\"backup_id\":\"a\",\"kind\":\"manual\",\
+                   \"file\":\"a.dump\",\"size_bytes\":1,\"sha256\":\"00\",\"schema_version\":6,\
+                   \"program_version\":\"0.0.1\",\"row_counts\":{},\"memory\":{\"head_seq\":4,\
+                   \"head_hash\":\"ab\"},\"at_unix\":1}";
+        let event: Event = serde_json::from_str(old).unwrap();
+        let copy = &fold(&[event])["a"];
+        assert!(copy.memory.is_some());
+        assert_eq!(copy.knowledge, None);
+
+        let mark = KnowledgeMark {
+            head_seq: 9,
+            head_hash: "12".repeat(32),
+        };
+        let mut event = created("b", BackupKind::Manual, 1);
+        if let Event::BackupCreated { knowledge, .. } = &mut event {
+            *knowledge = Some(mark.clone());
+        }
+        let text = serde_json::to_string(&event).unwrap();
+        let parsed: Event = serde_json::from_str(&text).unwrap();
+        assert_eq!(fold(&[parsed])["b"].knowledge, Some(mark));
     }
 
     #[test]

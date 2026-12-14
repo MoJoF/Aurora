@@ -92,6 +92,7 @@ dependencies = [
 name = "aurora-ai"
 version = "0.0.1"
 dependencies = [
+ "aurora-knowledge",
  "aurora-memory",
  "aurora-personality",
  "aurora-secret",
@@ -125,6 +126,7 @@ version = "0.0.1"
 dependencies = [
  "aurora-audit-chain",
  "aurora-identity",
+ "aurora-knowledge",
  "aurora-memory",
  "aurora-personality",
  "aurora-secret",
@@ -193,6 +195,23 @@ dependencies = [
  "aurora-storage",
  "base64 0.23.1",
  "ed25519-dalek",
+ "getrandom 0.4.4",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "thiserror",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
+name = "aurora-knowledge"
+version = "0.0.1"
+dependencies = [
+ "aurora-identity",
+ "aurora-memory",
+ "aurora-storage",
  "getrandom 0.4.4",
  "serde",
  "serde_json",
