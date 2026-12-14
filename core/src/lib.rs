@@ -6,7 +6,8 @@
 //!
 //! Состояние: PHASE-01 — конфигурация, журналирование, ошибки, запуск и остановка;
 //! PHASE-02 — зависимости, манифест, Event Bus, снимок состояния, наблюдение и восстановление;
-//! PHASE-03 (в работе) — авторизация защищённых операций и аудит (`security`).
+//! PHASE-03 — авторизация защищённых операций и аудит (`security`);
+//! PHASE-11 — знания и опыт (`knowledge`, `knowledge_admin`, `experience_admin`).
 
 pub mod activity;
 pub mod admin;
@@ -21,8 +22,11 @@ pub mod dependency;
 pub mod error;
 pub mod error_handler;
 pub mod event;
+pub mod experience_admin;
 pub mod identity;
 pub mod identity_admin;
+pub mod knowledge;
+pub mod knowledge_admin;
 pub mod launcher;
 pub mod lifecycle;
 pub mod logging;

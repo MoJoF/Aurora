@@ -6,9 +6,10 @@
 //!
 //! Коды выхода: 0 — штатное завершение, 78 — ошибка конфигурации, 70 — прочие ошибки.
 //!
-//! `aurora identity …`, `aurora personality …`, `aurora memory …`, `aurora continuity …` и `aurora ai …` —
-//! команды владельца для идентичности (`identity_admin`), личности (`personality_admin`), памяти
-//! (`memory_admin`), преемственности (`continuity_admin`) и обращений к модели (`ai_admin`), а не запуск ядра.
+//! `aurora identity …`, `aurora personality …`, `aurora memory …`, `aurora knowledge …`, `aurora experience …`,
+//! `aurora continuity …` и `aurora ai …` — команды владельца для идентичности (`identity_admin`), личности
+//! (`personality_admin`), памяти (`memory_admin`), знаний (`knowledge_admin`), опыта (`experience_admin`),
+//! преемственности (`continuity_admin`) и обращений к модели (`ai_admin`), а не запуск ядра.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -21,8 +22,11 @@ use aurora_core::config::{
     self, ConfigError, DEFAULT_CONFIG_DIR, ENV_VAR_CONFIG_DIR, ENV_VAR_ENVIRONMENT,
 };
 use aurora_core::continuity_admin;
+use aurora_core::experience_admin;
 use aurora_core::identity::{self, IdentityComponent};
 use aurora_core::identity_admin;
+use aurora_core::knowledge::{self, KnowledgeComponent};
+use aurora_core::knowledge_admin;
 use aurora_core::memory::{self, MemoryComponent};
 use aurora_core::memory_admin;
 use aurora_core::personality::{self, PersonalityComponent};
@@ -43,6 +47,8 @@ fn main() -> ExitCode {
         Some("identity") => return identity_command(&args[1..]),
         Some("personality") => return personality_command(&args[1..]),
         Some("memory") => return memory_command(&args[1..]),
+        Some("knowledge") => return knowledge_command(&args[1..]),
+        Some("experience") => return experience_command(&args[1..]),
         Some("continuity") => return continuity_command(&args[1..]),
         Some("ai") => return ai_command(&args[1..]),
         _ => {}
@@ -122,6 +128,20 @@ fn memory_command(args: &[String]) -> ExitCode {
     let result = memory_admin::parse(args)
         .and_then(|command| block_on(|env| Box::pin(memory_admin::execute(command, env))));
     print_result("aurora memory", result)
+}
+
+/// Команды владельца `aurora knowledge …` (`KNOWLEDGE_V1.md` §11.1).
+fn knowledge_command(args: &[String]) -> ExitCode {
+    let result = knowledge_admin::parse(args)
+        .and_then(|command| block_on(|env| Box::pin(knowledge_admin::execute(command, env))));
+    print_result("aurora knowledge", result)
+}
+
+/// Команды владельца `aurora experience …` (`KNOWLEDGE_V1.md` §11.2).
+fn experience_command(args: &[String]) -> ExitCode {
+    let result = experience_admin::parse(args)
+        .and_then(|command| block_on(|env| Box::pin(experience_admin::execute(command, env))));
+    print_result("aurora experience", result)
 }
 
 /// Команды владельца `aurora ai …` (`AI_GATEWAY_V1.md` §9).
@@ -237,6 +257,12 @@ fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreE
         operation: "create",
         source,
     })?;
+    let knowledge =
+        KnowledgeComponent::new(storage.handle()).map_err(|source| CoreError::Component {
+            component: component_id(knowledge::COMPONENT_ID),
+            operation: "create",
+            source,
+        })?;
     let ai = add_ai(config, &storage)?;
     // Доска текущей деятельности одна на процесс: панель показывает, чем Аврора занята сейчас.
     let activity = std::sync::Arc::new(aurora_core::activity::ActivityBoard::new());
@@ -248,6 +274,7 @@ fn add_storage(config: &CoreConfig, launcher: &mut Launcher) -> Result<(), CoreE
     launcher.add(Box::new(identity))?;
     launcher.add(Box::new(personality))?;
     launcher.add(Box::new(memory))?;
+    launcher.add(Box::new(knowledge))?;
     if let Some(ai) = ai {
         launcher.add(Box::new(ai))?;
     }

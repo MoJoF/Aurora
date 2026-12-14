@@ -15,6 +15,7 @@ workspace = true
 testing = []
 
 [dependencies]
+aurora-knowledge = { version = "0.0.1", path = "../knowledge" }
 aurora-memory = { version = "0.0.1", path = "../memory" }
 aurora-personality = { version = "0.0.1", path = "../personality" }
 aurora-secret = { version = "0.0.1", path = "../secret" }
