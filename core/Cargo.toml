@@ -26,8 +26,10 @@ aurora-memory = { version = "0.0.1", path = "../memory" }
 aurora-personality = { version = "0.0.1", path = "../personality" }
 aurora-secret = { version = "0.0.1", path = "../secret" }
 aurora-storage = { version = "0.0.1", path = "../storage" }
+axum = { version = "0.8.9", default-features = false, features = ["http1", "json", "query", "tokio"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
+sha2 = "0.11.0"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", default-features = false, features = ["rt", "macros", "signal", "time", "sync", "net", "io-util"] }
 toml = "1.2.3"
@@ -39,6 +41,8 @@ uuid = { version = "1.29.3", default-features = false, features = ["std", "v7"] 
 # Управляемое время в тестах наблюдения (только для тестов).
 tokio = { version = "1.54.1", default-features = false, features = ["test-util"] }
 tempfile = "3.27.0"
+# Вызов маршрутов внутреннего API без сети (только для тестов).
+tower = { version = "0.5.3", default-features = false, features = ["util"] }
 sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "postgres"] }
 aurora-storage = { version = "0.0.1", path = "../storage", features = ["testing"] }
 # Поддельная модель для проверок без сети и ключа (AI_GATEWAY_V1.md §11).

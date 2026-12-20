@@ -1,0 +1,9 @@
+# TLS и обратный прокси страницы Авроры (COMMUNICATION_V1.md §2, §10; ADR-0025).
+# Сертификат для домена выпускается автоматически (Let's Encrypt); HSTS добавляется здесь.
+# Логики Авроры в caddy нет: только TLS и передача запросов адаптеру.
+
+{$AURORA_WEB_DOMAIN} {
+	encode zstd gzip
+	reverse_proxy web:8080
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+}

@@ -137,7 +137,7 @@ impl TestDatabase {
         self.server.clone().database(&self.name)
     }
 
-    /// Пароль, назначенный ролям `aurora_app` и `aurora_backup` на тестовом сервере.
+    /// Пароль, назначенный ролям `aurora_app`, `aurora_backup` и `aurora_web` на тестовом сервере.
     pub async fn role_password(&self) -> String {
         ROLE_PASSWORD
             .get_or_init(|| async {
@@ -145,7 +145,7 @@ impl TestDatabase {
                 getrandom::fill(&mut bytes).expect("случайные байты");
                 let password: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
                 let _guard = CLUSTER_LOCK.lock().await;
-                for role in [Role::App, Role::Backup] {
+                for role in [Role::App, Role::Backup, Role::Web] {
                     roles::provision(&self.admin, role, &password)
                         .await
                         .expect("назначение пароля роли");
@@ -182,5 +182,16 @@ impl TestDatabase {
         .await
         .expect("DROP DATABASE");
         maintenance.close().await;
+    }
+
+    /// Выполняет SQL от имени администратора базы (для испытаний подмены данных).
+    ///
+    /// # Errors
+    /// Ошибка базы.
+    pub async fn execute_as_admin(&self, sql: &str) -> Result<u64, sqlx::Error> {
+        Ok(sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
+            .execute(self.admin.pool())
+            .await?
+            .rows_affected())
     }
 }

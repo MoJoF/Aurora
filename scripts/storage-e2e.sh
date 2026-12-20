@@ -93,6 +93,21 @@ memory() {
     -v "$(host_path "$WORK"):/cfg:ro" -v "$KEYS:/keys:ro" \
     "$CORE_IMAGE" memory "$@"
 }
+# Команды владельца для знаний и опыта; stdin передаётся команде (запись через `add -`).
+knowledge() {
+  docker run --rm -i --network "$NET" --user 10001 --entrypoint /usr/local/bin/aurora \
+    -e AURORA_ENV=test -e AURORA_CONFIG_DIR=/cfg -e AURORA_DB_PASSWORD="$APP_PW" \
+    -e AURORA_IDENTITY_KEY_FILE="/keys/${KEY:-identity_key}" \
+    -v "$(host_path "$WORK"):/cfg:ro" -v "$KEYS:/keys:ro" \
+    "$CORE_IMAGE" knowledge "$@"
+}
+experience() {
+  docker run --rm -i --network "$NET" --user 10001 --entrypoint /usr/local/bin/aurora \
+    -e AURORA_ENV=test -e AURORA_CONFIG_DIR=/cfg -e AURORA_DB_PASSWORD="$APP_PW" \
+    -e AURORA_IDENTITY_KEY_FILE="/keys/${KEY:-identity_key}" \
+    -v "$(host_path "$WORK"):/cfg:ro" -v "$KEYS:/keys:ro" \
+    "$CORE_IMAGE" experience "$@"
+}
 # Значение поля JSON-вывода: json_field <поле> <текст>.
 json_field() { echo "$2" | sed -n "s/.*\"$1\": \"\{0,1\}\([^\",]*\)\"\{0,1\},\{0,1\}$/\1/p" | head -1; }
 
@@ -191,7 +206,7 @@ pass "ядро не работает с неподготовленной баз�
 
 # --- 3. Миграции владельцем: пустая база — без копии; повтор — ничего не делает ---
 out=$(backup migrate)
-echo "$out" | contains '"applied":\[1,2,3,4,5\]' || fail "первая миграция: $out"
+echo "$out" | contains '"applied":\[1,2,3,4,5,6\]' || fail "первая миграция: $out"
 out=$(backup migrate)
 echo "$out" | contains '"applied":\[\]' || fail "повторная миграция: $out"
 backup provision-roles
@@ -269,6 +284,47 @@ out=$(memory verify)
 MEMORY_EVENTS=4
 pass "память: запись, отказ от дубликата, противоречие названо, поиск; стирание владельцем с отчётом; история из $MEMORY_EVENTS событий верна"
 
+# --- 7b. Знания и опыт: сущности, утверждения, связь, противоречие, опыт (KNOWLEDGE_V1.md §11) ---
+knowledge verify | contains '"events": 0' || fail "знания до первой записи не пусты"
+cat > "$WORK/rust.json" <<'JSON'
+{"kind":"tool","name":"rust","title":"Rust","description":"Язык программирования","domain":"programming","basis":"confirmed"}
+JSON
+cat > "$WORK/mozilla.json" <<'JSON'
+{"kind":"organization","name":"mozilla","title":"Mozilla","domain":"programming","basis":"confirmed"}
+JSON
+cat > "$WORK/released.json" <<'JSON'
+{"subject":"rust","predicate":"released-in","value":"2015","basis":"confirmed"}
+JSON
+cat > "$WORK/released-late.json" <<'JSON'
+{"subject":"rust","predicate":"released-in","value":"2020","basis":"hypothesis"}
+JSON
+cat > "$WORK/build-experience.json" <<'JSON'
+{"situation":"Сборка образа","action":"docker build","outcome":"failure","lesson":"проверять конфигурацию","applies_to":["build"],"basis":"reported"}
+JSON
+out=$(knowledge entity add - --reason "владелец рассказал" < "$WORK/rust.json")
+RUST=$(json_field id "$out")
+[ -n "$RUST" ] || fail "knowledge entity add: $out"
+knowledge entity add - < "$WORK/mozilla.json" >/dev/null
+expect_code 1 knowledge entity add - < "$WORK/rust.json" | contains "с таким именем уже есть" \
+  || fail "повтор имени сущности не отклонён"
+out=$(knowledge claim add - < "$WORK/released.json")
+CLAIM=$(json_field id "$out")
+[ -n "$CLAIM" ] || fail "knowledge claim add: $out"
+knowledge claim add - < "$WORK/released-late.json" >/dev/null
+knowledge conflicts | contains '"count": 1' || fail "противоречие не видно в conflicts"
+knowledge relate rust mozilla produces --reason "создала Mozilla" | contains '"id"' || fail "knowledge relate"
+out=$(experience add - < "$WORK/build-experience.json")
+[ -n "$(json_field id "$out")" ] || fail "experience add: $out"
+knowledge entity search "программирования" | contains '"count": 1' || fail "поиск сущностей"
+knowledge claim search "2015" | contains '"count": 1' || fail "поиск утверждений"
+experience search "сборка" | contains '"count": 1' || fail "поиск опыта"
+knowledge entity erase "$RUST" --reason "владелец попросил" | contains '"erased"' \
+  || fail "в отчёте о стирании сущности нет сведений"
+out=$(knowledge verify)
+KNOWLEDGE_EVENTS=$(json_field events "$out")
+[ "$KNOWLEDGE_EVENTS" = "7" ] || fail "knowledge verify: $out"
+pass "знания: сущности, утверждение, связь, противоречие, опыт; стирание владельцем с отчётом; история из $KNOWLEDGE_EVENTS событий верна"
+
 # --- 8. Копия создаётся и проверяется восстановлением в отдельный экземпляр ---
 COPY_A=$(backup create 2>/dev/null | tail -1)
 line=$(backup list | grep "$COPY_A")
@@ -276,6 +332,7 @@ echo "$line" | contains '"verification":"verified"' || fail "копия $COPY_A 
 echo "$line" | contains "\"aurora_id\":\"$AURORA_ID\"" || fail "в каталоге нет идентичности копии: $line"
 echo "$line" | contains '"profile_version":1' || fail "в каталоге нет личности копии: $line"
 echo "$line" | contains "\"memory_events\":$MEMORY_EVENTS" || fail "в каталоге нет памяти копии: $line"
+echo "$line" | contains "\"knowledge_events\":$KNOWLEDGE_EVENTS" || fail "в каталоге нет знаний копии: $line"
 pass "копия $COPY_A создана и проверена, идентичность, личность и память отмечены в каталоге"
 
 # --- 9. Штатная остановка отмечает экземпляр ---
@@ -355,6 +412,28 @@ wait_running 2
 stop_core
 pass "подмена содержания памяти — ядро не запускается (код 70), копия ненадёжна; восстановление вернуло память копии ($MEMORY_EVENTS событий)"
 
+# --- 13b. Подмена знания обнаруживается; восстановление возвращает знания копии ---
+cat > "$WORK/written-in.json" <<'JSON'
+{"subject":"mozilla","predicate":"written-in","value":"JavaScript","basis":"reported"}
+JSON
+knowledge claim add - < "$WORK/written-in.json" >/dev/null
+[ "$(json_field events "$(knowledge verify)")" = "$((KNOWLEDGE_EVENTS + 1))" ] \
+  || fail "утверждение после копии не добавило событие"
+sql "UPDATE knowledge.claims SET value = 'Java' WHERE claim_id = '$CLAIM'" >/dev/null
+core_refuses 70 "знания не подтверждены"
+expect_code 1 knowledge verify | contains "нарушена целостность знаний" || fail "knowledge verify не обнаружил подмену"
+backup_refused create >/dev/null
+backup list | grep '"verification":"failed' | contains "знания в копии не прошли проверку" \
+  || fail "копия базы с подменёнными знаниями не отмечена ненадёжной"
+backup restore "$COPY_A" >/dev/null
+out=$(knowledge verify)
+[ "$(json_field events "$out")" = "$KNOWLEDGE_EVENTS" ] || fail "знания не вернулись к состоянию копии: $out"
+knowledge claim search "2015" | contains "$CLAIM" || fail "после восстановления утверждение не находится"
+start_core
+wait_running 2
+stop_core
+pass "подмена знания — ядро не запускается (код 70), копия ненадёжна; восстановление вернуло знания копии ($KNOWLEDGE_EVENTS событий)"
+
 # --- 14. Подмена истории идентичности обнаруживается; копия подменённой базы ненадёжна; восстановление исправляет ---
 sql "UPDATE identity.events SET payload = convert_to(replace(convert_from(payload, 'UTF8'), 'Аврора', 'Другая'), 'UTF8')" >/dev/null
 core_refuses 70 "нарушена целостность идентичности"
@@ -367,7 +446,7 @@ identity verify | contains '"status": "ok"' || fail "после восстано
 pass "подмена истории: ядро не запускается (код 70), копия ненадёжна; восстановление из $COPY_A вернуло целую историю"
 
 # --- 15. Чужая идентичность: восстановление поверх неё отклоняется; без идентичности — разрешено ---
-WIPE="TRUNCATE intelligence.attempts, intelligence.requests, system.instances, memory.links, memory.records, memory.events, memory.head, personality.events, personality.head, identity.events, identity.aurora"
+WIPE="TRUNCATE conversation.notifications, conversation.messages, conversation.conversations, intelligence.attempts, intelligence.requests, system.instances, knowledge.experiences, knowledge.relations, knowledge.claims, knowledge.entities, knowledge.events, knowledge.head, memory.links, memory.records, memory.events, memory.head, personality.events, personality.head, identity.events, identity.aurora"
 sql "$WIPE" >/dev/null
 KEY=other_key identity keygen /keys/other_key >/dev/null
 OTHER_ID=$(json_field aurora_id "$(KEY=other_key identity init)")

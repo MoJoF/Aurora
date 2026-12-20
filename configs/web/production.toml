@@ -1,0 +1,57 @@
+# Конфигурация адаптера веб-канала (COMMUNICATION_V1.md §10, ADR-0024, ADR-0025). Секреты здесь не хранятся.
+environment = "production"
+
+[logging]
+# JSON — как у ядра: журналы адаптера собираются вместе с остальными.
+level = "info"
+format = "json"
+
+[server]
+# Адаптер слушает порт во внутренней сети Docker; наружу его публикует caddy.
+listen = "0.0.0.0:8080"
+# Вход владельца обязателен: пароль и TOTP (ADR-0027 разрешает "none" только на loopback в development/test).
+auth = "password"
+# Внешний адрес страницы. При развёртывании заменяется доменом из AURORA_WEB_PUBLIC_ORIGIN
+# (docker-compose.prod.yml): домен задаётся переменной AURORA_WEB_DOMAIN, значение здесь — только пример.
+public_origin = "https://aurora.example.org"
+# Страница чата и PWA (TASK-0087). Каталог собирается при сборке образа.
+ui_dir = "/usr/share/aurora-web/ui"
+# Наибольший размер тела запроса (§7).
+body_limit_bytes = 65536
+
+[core]
+# Внутренний API ядра во внутренней сети Docker. Наружу порт не публикуется.
+url = "http://aurora:7080"
+# Ответ модели приходит целиком: ожидание немного больше суммы ожиданий ядра
+# (ai.timeout_secs × max_attempts + 10 с, COMMUNICATION_V1.md §5).
+timeout_secs = 380
+
+[session]
+# Сессия завершается после 7 дней без обращений и не позже 30 дней после входа (§7).
+idle_days = 7
+max_days = 30
+
+[push]
+# Уведомления Web Push (§9): события ядра забирает адаптер и отправляет на подписки устройств.
+enabled = true
+# Контакт отправителя для VAPID: владелец указывает свой адрес.
+subject = "mailto:owner@example.org"
+# Срок хранения сообщения в службе доставки, секунды.
+ttl_secs = 600
+# Длинный опрос событий ядра, секунды (не больше 30).
+poll_wait_secs = 30
+# Важное событие одного вида — не чаще раза в 10 минут.
+important_quiet_secs = 600
+# «Аврора недоступна» — если ядро молчит дольше 2 минут.
+availability_check_secs = 60
+availability_timeout_secs = 120
+
+[database]
+# PostgreSQL (STORAGE_V1.md). Роль адаптера — только схема web; других ролей конфигурация не допускает.
+host = "postgres"
+port = 5432
+name = "aurora"
+user = "aurora_web"
+max_connections = 4
+connect_timeout_secs = 20
+statement_timeout_secs = 30

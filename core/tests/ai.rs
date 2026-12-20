@@ -61,6 +61,7 @@ fn gateway(models: Vec<(&str, bool, Arc<FakeProvider>)>) -> Gateway {
 fn request(message: &str, model: Option<&str>) -> Ask {
     Ask {
         message: message.to_owned(),
+        history: Vec::new(),
         model: model.map(str::to_owned),
         initiator: Initiator::Owner,
         correlation_id: Uuid::now_v7(),

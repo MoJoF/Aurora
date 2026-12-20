@@ -366,6 +366,7 @@ pub async fn execute(
             }
             let request = Ask {
                 message,
+                history: Vec::new(),
                 model,
                 initiator: Initiator::Owner,
                 correlation_id: Uuid::now_v7(),

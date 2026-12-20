@@ -3,6 +3,7 @@
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
+use std::time::Duration;
 
 use crate::provider::{
     CompletionFuture, ErrorClass, FinishReason, ModelProvider, ModelRequest, ModelResponse,
@@ -16,6 +17,8 @@ pub struct FakeProvider {
     script: Mutex<VecDeque<Result<ModelResponse, ProviderError>>>,
     /// Ответ, когда сценарий исчерпан; `None` — ошибка `Protocol`.
     default_reply: Option<String>,
+    /// Задержка ответа (проверки «занята, пока отвечает»).
+    delay: Option<Duration>,
     received: Mutex<Vec<ModelRequest>>,
 }
 
@@ -37,6 +40,13 @@ impl FakeProvider {
             name: name.to_owned(),
             ..Self::default()
         }
+    }
+
+    /// Задерживает ответ на `delay`: нужна проверкам текущей деятельности.
+    #[must_use]
+    pub fn delayed(mut self, delay: Duration) -> Self {
+        self.delay = Some(delay);
+        self
     }
 
     /// Добавляет ответ в сценарий.
@@ -97,6 +107,9 @@ impl ModelProvider for FakeProvider {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(request.clone());
+            if let Some(delay) = self.delay {
+                tokio::time::sleep(delay).await;
+            }
             let next = self
                 .script
                 .lock()
