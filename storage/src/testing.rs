@@ -183,4 +183,15 @@ impl TestDatabase {
         .expect("DROP DATABASE");
         maintenance.close().await;
     }
+
+    /// Выполняет SQL от имени администратора базы (для испытаний подмены данных).
+    ///
+    /// # Errors
+    /// Ошибка базы.
+    pub async fn execute_as_admin(&self, sql: &str) -> Result<u64, sqlx::Error> {
+        Ok(sqlx::raw_sql(AssertSqlSafe(sql.to_owned()))
+            .execute(self.admin.pool())
+            .await?
+            .rows_affected())
+    }
 }

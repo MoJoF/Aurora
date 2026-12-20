@@ -13,12 +13,15 @@ use std::str::FromStr as _;
 use std::sync::Arc;
 use std::time::Instant;
 
-use aurora_ai::context::{self, DEFAULT_HISTORY_BUDGET, DEFAULT_MEMORY_BUDGET, Sources, Turn};
+use aurora_ai::context::{
+    self, DEFAULT_HISTORY_BUDGET, DEFAULT_KNOWLEDGE_BUDGET, DEFAULT_MEMORY_BUDGET, Sources, Turn,
+};
 use aurora_ai::evaluate::{self, Flag};
 use aurora_ai::journal::{self, Initiator, Meta};
 use aurora_ai::{
     AiConfig, Completion, Gateway, GatewayError, HealthState, RegistryError, Selection,
 };
+use aurora_knowledge::KnowledgeError;
 use aurora_memory::{MemoryError, WorkingMemory};
 use aurora_personality::PersonalityError;
 use aurora_personality::model::Element;
@@ -30,12 +33,16 @@ use crate::component::{BoxFuture, Component, ComponentContext, ComponentId, Heal
 use crate::error::{ComponentError, ErrorCategory};
 use crate::manifest::{ComponentManifest, Version};
 use crate::storage::DatabaseHandle;
-use crate::{memory, personality};
+use crate::{knowledge, memory, personality};
 
 /// Идентификатор компонента.
 pub const COMPONENT_ID: &str = "ai";
 /// Сколько воспоминаний искать для запроса (затем `assemble_context` ограничивает объём).
 pub const MEMORY_RESULTS: i64 = 20;
+/// Сколько утверждений искать для запроса (`KNOWLEDGE_V1.md` §9).
+pub const KNOWLEDGE_RESULTS: i64 = 12;
+/// Сколько записей опыта искать для запроса.
+pub const EXPERIENCE_RESULTS: i64 = 5;
 /// Наибольшая длина сообщения, символов.
 pub const MAX_MESSAGE_CHARS: usize = 32_000;
 /// Наибольшее число слов сообщения в поисковом запросе к памяти.
@@ -95,6 +102,8 @@ pub enum AskError {
     Personality(#[from] PersonalityError),
     #[error("{0}")]
     Memory(#[from] MemoryError),
+    #[error("{0}")]
+    Knowledge(#[from] KnowledgeError),
     /// Ответа нет; обращение записано в журнал.
     #[error("{error} (обращение {request_id} записано в журнал)")]
     Model {
@@ -153,16 +162,20 @@ pub async fn ask(db: &Database, gateway: &Gateway, request: &Ask) -> Result<Answ
         .personality
         .as_ref()
         .map(|p| p.profile.elements().cloned().collect());
-    let memories = match memory_query(&request.message) {
+    let (memories, facts, experience) = match memory_query(&request.message) {
         Some(text) => {
             let query = SearchQuery {
-                text: Some(text),
+                text: Some(text.clone()),
                 limit: MEMORY_RESULTS,
                 ..SearchQuery::default()
             };
-            aurora_memory::search(db, &query).await?
+            let memories = aurora_memory::search(db, &query).await?;
+            let facts = aurora_knowledge::facts(db, &text, KNOWLEDGE_RESULTS).await?;
+            let experience =
+                aurora_knowledge::applicable_experience(db, &text, EXPERIENCE_RESULTS).await?;
+            (memories, facts, experience)
         }
-        None => Vec::new(),
+        None => (Vec::new(), Vec::new(), Vec::new()),
     };
     // Рабочая память пуста: разговор передаётся историей диалога, в память он не записывается (ADR-0024).
     let working = WorkingMemory::default();
@@ -171,11 +184,14 @@ pub async fn ask(db: &Database, gateway: &Gateway, request: &Ask) -> Result<Answ
         name: &loaded.identity.official_name,
         personality: elements.as_deref(),
         memories: &memories,
+        knowledge: &facts,
+        experience: &experience,
         working: &working,
         history: &request.history,
         history_budget: DEFAULT_HISTORY_BUDGET,
         message: &request.message,
         memory_budget: DEFAULT_MEMORY_BUDGET,
+        knowledge_budget: DEFAULT_KNOWLEDGE_BUDGET,
     };
 
     let started = Instant::now();
@@ -241,8 +257,8 @@ pub struct AiComponent {
 }
 
 impl AiComponent {
-    /// Создаёт компонент с подключённым шлюзом. Зависит от `personality` и `memory`: модели передаются только
-    /// проверенные при запуске данные.
+    /// Создаёт компонент с подключённым шлюзом. Зависит от `personality`, `memory` и `knowledge`: модели
+    /// передаются только проверенные при запуске данные.
     ///
     /// # Errors
     /// [`ComponentError`] — манифест не создан (внутренняя ошибка).
@@ -252,6 +268,7 @@ impl AiComponent {
         let id = ComponentId::new(COMPONENT_ID).map_err(|e| internal(&e))?;
         let personality = ComponentId::new(personality::COMPONENT_ID).map_err(|e| internal(&e))?;
         let memory = ComponentId::new(memory::COMPONENT_ID).map_err(|e| internal(&e))?;
+        let knowledge = ComponentId::new(knowledge::COMPONENT_ID).map_err(|e| internal(&e))?;
         let version = Version::from_str(crate::VERSION).map_err(|e| internal(&e))?;
         let manifest = ComponentManifest::new(
             id,
@@ -259,7 +276,7 @@ impl AiComponent {
             "Интеллектуальный слой: реестр моделей, выбор модели, сборка запроса, журнал обращений",
         )
         .map_err(|e| internal(&e))?
-        .with_dependencies([personality, memory]);
+        .with_dependencies([personality, memory, knowledge]);
         Ok(Self {
             manifest,
             db,

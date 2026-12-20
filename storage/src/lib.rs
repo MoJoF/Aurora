@@ -8,6 +8,8 @@
 //!   `aurora-personality`);
 //! - [`memory`] — Data Access Layer области `memory` (история, воспоминания, связи, поиск; проверка и
 //!   правила — `aurora-memory`);
+//! - [`knowledge`] — Data Access Layer области `knowledge` (история, сущности, утверждения, связи, опыт,
+//!   поиск; проверка и правила — `aurora-knowledge`);
 //! - [`intelligence`] — журнал обращений к моделям (без текста запросов и ответов);
 //! - [`conversation`] — диалоги, сообщения и уведомления (пишет ядро);
 //! - [`web`] — учётные данные владельца, сессии и подписки адаптера веб-канала (роль `aurora_web`);
@@ -22,6 +24,7 @@ pub mod database;
 pub mod error;
 pub mod identity;
 pub mod intelligence;
+pub mod knowledge;
 pub mod memory;
 pub mod personality;
 pub mod roles;

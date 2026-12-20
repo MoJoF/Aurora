@@ -13,6 +13,8 @@
 | `identity-admin` | команды владельца для идентичности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `personality-admin` | команды владельца для личности (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `memory-admin` | команды владельца для памяти (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
+| `knowledge-admin` | команды владельца для знаний (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
+| `experience-admin` | команды владельца для опыта (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ Авроры |
 | `continuity-admin` | снимок и сравнение преемственности (профиль `tools`) | 10001 | роль ядра `aurora_app`, без ключа |
 | `ai-admin` | обращения к модели, реестр, расходы (профиль `tools`) | 10001 | роль ядра `aurora_app`, ключ API модели, без ключа Авроры |
 
@@ -150,6 +152,14 @@ C="docker compose -f deployment/docker-compose.prod.yml"
 | Противоречия в памяти | `$C --profile tools run --rm memory-admin conflicts` |
 | Стирание содержания воспоминания (только владелец, необратимо) | `$C --profile tools run --rm memory-admin erase <id> --reason "<основание>"` |
 | Проверка памяти | `$C --profile tools run --rm memory-admin verify` |
+| Поиск знаний и сущностей | `$C --profile tools run --rm knowledge-admin entity search "<запрос>"` и `... claim search "<запрос>"` |
+| Добавление сущности | `$C --profile tools run --rm -T knowledge-admin entity add - --reason "<основание>" < entity.json` (формат — `KNOWLEDGE_V1.md` §2) |
+| Добавление утверждения | `$C --profile tools run --rm -T knowledge-admin claim add - < claim.json` (формат — `KNOWLEDGE_V1.md` §3) |
+| Связь сущностей | `$C --profile tools run --rm knowledge-admin relate <сущность> <сущность> <тип> --reason "<основание>"` |
+| Противоречия в знаниях | `$C --profile tools run --rm knowledge-admin conflicts` |
+| Проверка знаний и опыта | `$C --profile tools run --rm knowledge-admin verify` |
+| Запись опыта | `$C --profile tools run --rm -T experience-admin add - --reason "<основание>" < experience.json` (формат — `KNOWLEDGE_V1.md` §8) |
+| Поиск опыта | `$C --profile tools run --rm experience-admin search "<запрос>" [--applies-to build]` |
 | Снимок преемственности (перед обновлением, миграцией, восстановлением, переносом) | `$C --profile tools run --rm continuity-admin snapshot > snapshot.json` — хранить вне сервера |
 | Сравнение с снимком (после) | `$C --profile tools run --rm -T continuity-admin compare - < snapshot.json` (код 0 — сохранена, 1 — нарушена, с причиной) |
 | Вопрос Авроре через модель | `$C --profile tools run --rm ai-admin ask "<сообщение>"` (`--show-context` — показать, что отправлено модели; `--model <id>` — без резервных) |

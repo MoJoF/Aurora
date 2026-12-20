@@ -22,6 +22,8 @@ pub enum SignaturePurpose {
     PersonalityEvent,
     /// События истории памяти (`MEMORY_V1.md` §4).
     MemoryEvent,
+    /// События истории знаний и опыта (`KNOWLEDGE_V1.md` §5).
+    KnowledgeEvent,
 }
 
 impl SignaturePurpose {
@@ -29,6 +31,7 @@ impl SignaturePurpose {
         match self {
             Self::PersonalityEvent => b"aurora-personality-event-v1\n",
             Self::MemoryEvent => b"aurora-memory-event-v1\n",
+            Self::KnowledgeEvent => b"aurora-knowledge-event-v1\n",
         }
     }
 
@@ -241,6 +244,11 @@ mod tests {
         let memory = SignaturePurpose::MemoryEvent;
         assert!(!public.verify_for(memory, b"{}", &signature));
         assert!(public.verify_for(memory, b"{}", &key.sign_for(memory, b"{}")));
+        // Подпись знаний не подходит ни к памяти, ни к личности.
+        let knowledge = SignaturePurpose::KnowledgeEvent;
+        assert!(!public.verify_for(knowledge, b"{}", &signature));
+        assert!(!public.verify_for(memory, b"{}", &key.sign_for(knowledge, b"{}")));
+        assert!(public.verify_for(knowledge, b"{}", &key.sign_for(knowledge, b"{}")));
     }
 
     #[test]
